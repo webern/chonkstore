@@ -38,8 +38,48 @@
 //!
 //! # Examples
 //!
-//! Hashing two files, grouping them by a description, and writing the lock file that names their
-//! listing:
+//! Publishing a new chonk to a store in a directory, from a repository in a temp directory. A
+//! program in a real repository finds the repository with [`repo_root`], opens its store with
+//! [`open`], and takes the listing cache of the machine with [`ListingCache::from_env`].
+//!
+//! ```
+//! use std::fs;
+//!
+//! use chonkstore::{ListingCache, LocalStore, Locations, Workspace, publish, status};
+//!
+//! let dir = tempfile::tempdir()?;
+//! let repo = dir.path().join("repo");
+//! let locations = Locations::default();
+//!
+//! // The description of the chonk `photos`, which a person writes, and one file of it.
+//! fs::create_dir_all(repo.join("chonkstore"))?;
+//! fs::write(
+//!     repo.join("chonkstore/photos.toml"),
+//!     "about = \"Scanned albums.\"\nsource = \"The archive.\"\ncut = [\"*\"]\n",
+//! )?;
+//! fs::create_dir_all(repo.join(".chonks/photos/album-a"))?;
+//! fs::write(repo.join(".chonks/photos/album-a/p1.jpg"), "page one")?;
+//!
+//! let store = LocalStore::new(dir.path().join("store"));
+//! let cache = ListingCache::new(&dir.path().join("caches"), &store);
+//! let workspace = Workspace {
+//!     repo: &repo,
+//!     locations: &locations,
+//!     store: &store,
+//!     cache: &cache,
+//! };
+//!
+//! let report = publish(&workspace, None, false, &mut |progress| println!("{progress}"))?;
+//! assert_eq!(report.rewritten, ["chonkstore/photos.lock"]);
+//! assert_eq!(
+//!     status(&workspace, None, false)?.to_string(),
+//!     "photos: no changes\n"
+//! );
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! The data model on its own: hashing two files, grouping them by a description, and writing the
+//! lock file that names their listing.
 //!
 //! ```
 //! use chonkstore::{ChonkPath, Description, FileSet, LockFile, hash_reader};
@@ -68,7 +108,6 @@
 #![cfg_attr(test, expect(clippy::disallowed_macros, reason = "tests assert"))]
 
 mod cache;
-mod cli;
 mod commands;
 mod error;
 mod model;
@@ -87,7 +126,6 @@ pub use chonkstore_storage::{BucketAddress, Crc32c, Crc32cHasher};
 
 pub use cache::{ListingCache, Wanted};
 
-pub use cli::{Args, LogLevel};
 pub use commands::{
     BackupReport, CheckReport, ChonkStatus, Copied, DropReport, FetchReport, LeftAlone, Listed,
     ListedChonk, Progress, PublishReport, PublishedChonk, StatusReport, WouldUpload, backup, check,
