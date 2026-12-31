@@ -12,7 +12,7 @@ use std::process;
 
 pub use index::{Fetched, LocalIndex, Modified};
 pub use temp::TEMP_SUFFIX;
-pub(crate) use temp::temp_name;
+pub(crate) use temp::{temp_name, write_atomically};
 #[cfg(test)]
 pub(crate) use walk::scan;
 pub use walk::{Found, Walked, walk};
@@ -278,6 +278,19 @@ pub struct FileLock {
     file: File,
 }
 
+impl FileLock {
+    /// Takes the lock on `file`, without waiting for it.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`TryLockError::WouldBlock`] if the lock is held through another open file, and
+    /// with the other variant if the file cannot be locked.
+    pub(crate) fn take(file: File) -> std::result::Result<Self, TryLockError> {
+        file.try_lock()?;
+        Ok(Self { file })
+    }
+}
+
 impl Drop for FileLock {
     fn drop(&mut self) {
         let _ = self.file.unlock();
@@ -349,7 +362,16 @@ mod test {
         let holder = format!("process {}", std::process::id());
         assert!(message.contains(&holder), "{message}");
         drop(held);
+        // The file is left behind, as a chonkstore that was killed leaves it, and is no obstacle.
+        assert!(tree.state_dir().join("lock").exists());
+
+        // A process being started holds a copy of every open file until it runs its program. The
+        // copy here stands in for one, and the lock is let go of all the same.
+        let held = tree.lock()?;
+        let copy = held.file.try_clone()?;
+        drop(held);
         assert!(tree.lock().is_ok());
+        drop(copy);
         Ok(())
     }
 

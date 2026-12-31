@@ -218,14 +218,13 @@ pub(crate) fn git(repo: &Path, args: &[&str]) -> Result<Vec<u8>, Traced> {
 #[cfg(test)]
 mod test {
     use std::fs;
-    use std::path::Path;
 
     use anyhow::{Context, Result};
 
-    use super::{LockFiles, git};
+    use super::LockFiles;
     use crate::ErrorKind;
-    use crate::error::Traced;
     use crate::model::{ChonkName, CutPoint, Locations, LockFile, LockLine};
+    use crate::testing::{commit_all, run_git as run};
 
     const A: &str = "05bcc6e16dacdf5df4d1187ca127c5d51476a8f295e73eee5e0ad208bd66df11";
 
@@ -241,21 +240,6 @@ mod test {
             lock.lines.insert(CutPoint::parse(path)?, line);
         }
         Ok(lock)
-    }
-
-    /// Runs git in `repo` for a test, which fails with what git said.
-    fn run(repo: &Path, args: &[&str]) -> Result<()> {
-        git(repo, args)
-            .map(drop)
-            .map_err(|Traced { error, .. }| error)
-    }
-
-    /// Commits everything in `repo`, as a test user.
-    fn commit_all(repo: &Path, message: &str) -> Result<()> {
-        run(repo, &["add", "-A"])?;
-        let user = ["-c", "user.name=test", "-c", "user.email=test@example.com"];
-        let commit = ["commit", "-q", "-m", message];
-        run(repo, &[&user[..], &commit[..]].concat())
     }
 
     /// The working tree and an older commit each give their own lock file.
