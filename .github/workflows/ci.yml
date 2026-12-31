@@ -1,0 +1,78 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# A new push to the same branch supersedes the run in progress.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    strategy:
+      fail-fast: false
+      matrix:
+        # windows-latest works once make and scripts/ run under Git Bash; add it
+        # when the project has Windows users.
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, 2026-07-20
+
+      # Installs what rust-toolchain.toml names and caches the registry and target dir.
+      - name: Install Rust
+        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1, 2026-11-02
+
+      # The tools the Makefile installs from crates.io, which take minutes to compile. The
+      # Makefile reinstalls any whose version changed, so an older cache is a good start.
+      - name: Cache tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0, 2026-06-26
+        with:
+          path: |
+            .cargo-home/.crates.toml
+            .cargo-home/.crates2.json
+            .cargo-home/.stamps
+            .cargo-home/bin
+          key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile', '.agents/deslag.toml') }}
+          restore-keys: tools-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: CI
+        run: make ci
+
+  # The crates say in rust-version which Rust is the oldest they build on, and cargo refuses to
+  # build them on anything older. This job builds on exactly that release, so the claim is checked.
+  # A second toolchain, which is why make ci leaves it out.
+  msrv:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, 2026-07-20
+
+      - name: Install Rust
+        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1, 2026-11-02
+
+      - name: Check the oldest supported Rust
+        run: make check-msrv
+
+  # The tests too slow for `make ci`. A job of its own, so they do not hold up the rest.
+  test-slow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, 2026-07-20
+
+      - name: Install Rust
+        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1, 2026-11-02
+
+      - name: Run the slow tests
+        run: make test-slow CARGO_FLAGS=--locked
