@@ -1,6 +1,6 @@
 [workspace]
 exclude = []
-members = ["crates/chonkstore"]
+members = ["crates/chonkstore", "crates/chonkstore-storage"]
 resolver = "3"
 
 [workspace.package]
@@ -24,6 +24,7 @@ clap = { version = "4", default-features = false, features = [
     "suggestions",
     "usage",
 ] }
+tempfile = { version = "3.27.0", default-features = false }
 tokio = { version = "1.52.2", default-features = false, features = ["rt-multi-thread", "macros", "time"] }
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["ansi", "fmt", "tracing-log"] }

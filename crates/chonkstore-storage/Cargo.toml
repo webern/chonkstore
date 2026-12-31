@@ -1,0 +1,22 @@
+[package]
+name = "chonkstore-storage"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors = ["Matthew James Briggs <matthew.james.briggs@gmail.com>"]
+description = "Reads and adds objects in a cloud storage bucket, never overwriting; the storage layer of chonkstore"
+repository.workspace = true
+license.workspace = true
+readme = "README.md"
+keywords = []
+categories = []
+
+[dependencies]
+anyhow = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true
