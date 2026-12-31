@@ -29,10 +29,13 @@ percent-encoding = { version = "2.3.2", default-features = false, features = ["s
 ring = { version = "0.17.14", default-features = false }
 rustls = { version = "0.23.41", default-features = false }
 serde_json = { version = "1.0.157", default-features = false, features = ["std"] }
+sha2 = { version = "0.11.3", default-features = false }
 tempfile = { version = "3.27.0", default-features = false }
 tokio = { version = "1.52.2", default-features = false, features = ["rt-multi-thread", "macros", "time"] }
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["ansi", "fmt", "tracing-log"] }
+unicode-normalization = { version = "0.1.26", default-features = false, features = ["std"] }
 ureq = { version = "3.6.1", default-features = false }
 
 # Common choices, commented out because cargo warns about any that no crate uses. To use one, move
@@ -91,3 +94,8 @@ redundant_test_prefix = "deny"
 
 [workspace.lints.rust]
 missing_docs = "warn"
+
+# `cargo test` builds in the dev profile, and the tests hash files. Unoptimized, sha256 runs several
+# times slower, so its crate is optimized even there.
+[profile.dev.package.sha2]
+opt-level = 3
