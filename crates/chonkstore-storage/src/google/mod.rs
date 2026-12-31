@@ -2,12 +2,17 @@
 //!
 //! [`GoogleCloudStorage`] speaks the XML API of Cloud Storage, and proves who is asking with an
 //! access token from a [`TokenSource`]. [`Gcloud`] is the token source that asks the Google Cloud
-//! CLI.
+//! CLI. `SignIn`, which the cargo feature `https` adds, is the one that signs a person in to Google
+//! from an app.
 
 mod gcloud;
+#[cfg(feature = "https")]
+mod sign_in;
 mod xml;
 
 pub use self::gcloud::Gcloud;
+#[cfg(feature = "https")]
+pub use self::sign_in::{ClientId, Keep, SignIn, SignInRequest};
 use self::xml::{list_url, object_url, parse_page};
 use crate::address::Scheme;
 use crate::error::{Error, ErrorKind, Result, error};

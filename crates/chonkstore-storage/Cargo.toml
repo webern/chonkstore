@@ -11,9 +11,35 @@ readme = "README.md"
 keywords = []
 categories = []
 
+[features]
+# What sends from Rust: the transport `Https`, and `SignIn`, which signs a person in to Google. It
+# is off unless a crate asks for it, so that a program that sends with `Curl` does not compile a TLS
+# library.
+https = [
+    "dep:log",
+    "dep:percent-encoding",
+    "dep:ring",
+    "dep:rustls",
+    "dep:serde_json",
+    "dep:ureq",
+]
+
 [dependencies]
 anyhow = { workspace = true }
+# ureq logs the bytes of each request, the access token among them, at the trace level. These
+# features compile that level out of the `log` crate, for every crate in the program.
+log = { workspace = true, features = ["max_level_debug", "release_max_level_debug"], optional = true }
+percent-encoding = { workspace = true, optional = true }
+# `SignIn` takes its random bytes and its SHA-256 from the library that rustls encrypts with.
+ring = { workspace = true, optional = true }
+# ureq encrypts with rustls, and rustls takes its cryptography from another crate. That is ring
+# here, which is a far smaller build of C than aws-lc, the one rustls favours.
+rustls = { workspace = true, features = ["ring"], optional = true }
+serde_json = { workspace = true, optional = true }
 tracing = { workspace = true }
+# `rustls-webpki-roots` compiles in the certificates that the servers of the web are checked
+# against.
+ureq = { workspace = true, features = ["rustls-no-provider", "rustls-webpki-roots"], optional = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

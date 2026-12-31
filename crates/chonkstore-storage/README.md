@@ -27,11 +27,17 @@ the real thing in a corner of the bucket.
 A bucket is built from a provider and a transport. A provider whose service takes an access token
 is built from a token source.
 
-| Trait         | What it does                               | What the crate has                       |
-|---------------|--------------------------------------------|------------------------------------------|
-| `Provider`    | speaks the API of one storage service      | `GoogleCloudStorage`, for `gs://`        |
-| `Transport`   | sends HTTP requests                        | `Curl`, which runs the `curl` program    |
-| `TokenSource` | gives an access token                      | `Gcloud`, which asks the Google Cloud CLI |
+| Trait         | What it does                          | What the crate has                                 |
+|---------------|---------------------------------------|----------------------------------------------------|
+| `Provider`    | speaks the API of one storage service | `GoogleCloudStorage`, for `gs://`                  |
+| `Transport`   | sends HTTP requests                   | `Curl`, which runs the `curl` program              |
+|               |                                       | `Https`, which sends from Rust                     |
+| `TokenSource` | gives an access token                 | `Gcloud`, which asks the Google Cloud CLI          |
+|               |                                       | `SignIn`, which signs a person in to Google        |
+
+`Https` and `SignIn` are behind the cargo feature `https`, which is off by default. An app that
+cannot run a program, as on a phone, signs in with `SignIn` and sends with `Https`. It uses the rest
+of the crate as a program on a laptop does.
 
 The provider writes the request for each operation, proves who is asking in the way its service
 wants, and says what each answer means. The bucket sends a batch in runs, and when the provider says
@@ -42,9 +48,37 @@ To add a storage service, implement `Provider` for it, and add its scheme to `Sc
 provider decides how requests are authorized, so a service that signs each request with a key fits
 as well as one that takes a token.
 
+## Signing in from an app
+
+`SignIn` gives the app the address of the sign-in page of Google to show, and trades what comes back
+for the tokens. The app brings a `Keep`, which stores one of them, the refresh token, between runs.
+That belongs where the system keeps passwords.
+
+`src/google/sign_in/mod.rs` starts with the steps and the documents they follow. The tests check
+that no secret is in an error or in the log.
+
+## Sending from Rust
+
+`Https` is built on `ureq`, with `rustls` for TLS and `ring` for the cryptography under it. The
+feature is off by default so that a program that sends with `Curl` does not compile a TLS library.
+
+The certificate of a server is checked against the root certificates that Mozilla publishes, which
+the crate `webpki-roots` compiles in. So the list of a program is as old as its build, and moving to
+a newer `webpki-roots` is what renews it. A server whose certificate is refused is not asked a
+second time.
+
+`ureq` writes the bytes of each request to the `log` crate at the trace level, and the access token
+is among them. So the feature `https` also compiles the trace level out of `log`. That holds for the
+whole program: with `https` on, no crate in it can write a trace line through `log`. The other
+levels of `log` work as before, and so does all of `tracing`.
+
 ## Testing
 
-`cargo test` runs the tests without a network, and without running `curl` or `gcloud`.
+`cargo test` runs the tests without a network, and without running `curl` or `gcloud`. `Https` and
+`SignIn` have their tests in the feature `https`, and they send to a server that the test starts on
+the same machine, most of them over plain HTTP. One has a server whose certificate is not to be
+trusted, and fails if certificates are not checked. They do not cover a TLS connection that
+succeeds.
 
 ## Errors
 

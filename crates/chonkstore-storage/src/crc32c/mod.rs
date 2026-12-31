@@ -164,7 +164,7 @@ impl Crc32cHasher {
 }
 
 /// Standard base64, with `=` padding, as HTTP headers use it.
-fn base64(bytes: &[u8]) -> String {
+pub(crate) fn base64(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     #[expect(
         clippy::indexing_slicing,

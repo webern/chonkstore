@@ -12,10 +12,16 @@
 //!   operation, how a request proves who is asking, and what each answer means.
 //!   [`GoogleCloudStorage`] is the one this crate has, for addresses that start with `gs://`.
 //! - a [`Transport`], which sends HTTP requests and knows nothing of any storage service.
-//!   [`Curl`] runs the `curl` program.
+//!   [`Curl`] runs the `curl` program. `Https`, which the cargo feature `https` adds, sends them
+//!   from Rust.
 //!
 //! A provider whose service takes an access token is in turn built from a [`TokenSource`], which
-//! signs in. [`Gcloud`] asks the Google Cloud CLI.
+//! signs in. [`Gcloud`] asks the Google Cloud CLI. `SignIn`, which the cargo feature `https` adds,
+//! signs a person in to Google from an app.
+//!
+//! An app on a phone cannot run a program. It signs in with `SignIn` and sends with `Https`.
+//! Everything else is the same there: the requests, the renewing of a sign-in the bucket refuses,
+//! and what each answer means.
 //!
 //! So a program reads an address, chooses the provider by the [`Scheme`] of the address, and has
 //! a bucket:
@@ -51,8 +57,12 @@ pub use self::address::{BucketAddress, BucketRoot, Scheme};
 pub use self::bucket::{Bucket, Download, PageRequest, RUN, Upload};
 pub use self::crc32c::{Crc32c, Crc32cHasher};
 pub use self::error::{Error, ErrorKind, Location, Result};
+#[cfg(feature = "https")]
+pub use self::google::{ClientId, Keep, SignIn, SignInRequest};
 pub use self::google::{Gcloud, GoogleCloudStorage};
 pub use self::name::{BucketName, InvalidName, ObjectName};
 pub use self::provider::{Listed, Operation, Page, PageToken, Provider, Uploaded};
 pub use self::token::{Token, TokenSource};
+#[cfg(feature = "https")]
+pub use self::transport::Https;
 pub use self::transport::{Action, Curl, Header, Request, Transport};
