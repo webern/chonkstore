@@ -12,6 +12,7 @@ use std::process;
 
 pub use index::{Fetched, LocalIndex, Modified};
 pub use temp::TEMP_SUFFIX;
+pub(crate) use temp::temp_name;
 #[cfg(test)]
 pub(crate) use walk::scan;
 pub use walk::{Found, Walked, walk};

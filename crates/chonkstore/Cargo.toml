@@ -13,6 +13,7 @@ categories = []
 
 [dependencies]
 anyhow = { workspace = true }
+chonkstore-storage = { workspace = true }
 clap = { workspace = true }
 sha2 = { workspace = true }
 tokio = { workspace = true }

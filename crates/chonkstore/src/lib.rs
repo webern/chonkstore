@@ -19,6 +19,18 @@
 //!
 //! A repository says where its lock files and its chonk tree are with [`Locations`].
 //!
+//! The bytes are behind the [`Store`] trait. [`BucketStore`] keeps them in a bucket of a cloud
+//! storage service, and [`LocalStore`] in a directory. [`open`] gives the store that the
+//! [`Settings`] of a repository name, reached the way the `chonkstore` command reaches it. A
+//! program with its own way to sign in or to send requests builds a [`BucketStore`] from the
+//! provider and the transport it brings, which are traits of the [`storage`] crate.
+//!
+//! On top of the store:
+//!
+//! - A [`ListingCache`] keeps the listings this machine has read from one store.
+//! - [`LockFiles`] reads the lock files of the working tree or of a commit.
+//! - A [`Survey`] says what publishing a chonk would do.
+//!
 //! # Examples
 //!
 //! Hashing two files, grouping them by a description, and writing the lock file that names their
@@ -50,12 +62,26 @@
 
 #![cfg_attr(test, expect(clippy::disallowed_macros, reason = "tests assert"))]
 
+mod cache;
 mod cli;
 mod error;
 mod model;
+mod repo;
+mod store;
+mod survey;
+#[cfg(test)]
+mod testing;
 #[cfg(test)]
 mod tests;
 mod tree;
+
+/// The crate that reaches a bucket: the [`Provider`](storage::Provider),
+/// [`Transport`](storage::Transport) and [`TokenSource`](storage::TokenSource) traits that a
+/// [`BucketStore`] is built from, and the ones it has.
+pub use chonkstore_storage as storage;
+pub use chonkstore_storage::{BucketAddress, Crc32c, Crc32cHasher};
+
+pub use cache::{ListingCache, Wanted};
 
 pub use cli::{Args, LogLevel};
 pub use error::{Error, ErrorKind, Location, Result};
@@ -64,6 +90,12 @@ pub use model::{
     Day, Description, FileEntry, FileSet, Key, Kind, ListedFile, Listing, Locations, LockFile,
     LockLine, Part, Prefix, Query, Sha256Hash, Within, hash_files, hash_reader,
 };
+pub use repo::{LockFiles, repo_root};
+pub use store::{
+    Advice, BucketStore, Checked, Download, LocalStore, SETTINGS_FILE, STORE_ENV, Settings, Store,
+    StoreAddress, Stored, TransferError, Upload, Uploaded, open, open_address, place_all,
+};
+pub use survey::{Seen, Survey, Workspace, queries};
 pub use tree::{
     ChonkTree, Fetched, FileLock, Found, LocalIndex, Modified, OnDisk, STATE_DIR, TEMP_SUFFIX,
     Walked, walk,
