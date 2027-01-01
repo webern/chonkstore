@@ -45,6 +45,9 @@ endpoint = "https://nas.example:9000"
 Whatever opens the store says which keys its table has, and a key that nothing reads is an error.
 The table of `gs://` is empty. `store.toml` is committed, so a password, a key or a token does not go in it.
 
+The command also opens `local://<name>`, a bucket that is the directory `<name>` below the `dir`
+of a `[local]` table. It is for tests, and data is not kept in it.
+
 ## Getting started on a machine
 
 1. Install the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) and sign in once with

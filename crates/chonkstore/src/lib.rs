@@ -36,6 +36,11 @@
 //! bucket of its own making, an [`Objects`](storage::Objects), and a [`BucketStore`] is built
 //! from that as well.
 //!
+//! A program that is built on this library tests what it does with a bucket against
+//! [`storage::Local`], a bucket that is a directory, without a network or a sign-in. It builds a
+//! [`BucketStore`] over one, or names a `local://` address in the settings of a test repository,
+//! which [`LocalOpener`] opens.
+//!
 //! The descriptions and the lock lines are behind the [`Records`] trait. [`GitRecords`] keeps them
 //! as files in the lock directory of a git repository, and reads the lock files of the working
 //! tree or of a commit. A program that keeps them somewhere else, such as a database, implements
@@ -175,7 +180,7 @@ pub use model::{
 pub use records::{Exported, GitRecords, Records, Revision};
 pub use repo::repo_root;
 pub use store::{
-    Advice, BucketStore, Checked, Download, GcloudOpener, LocalStore, Opener, Openers,
+    Advice, BucketStore, Checked, Download, GcloudOpener, LocalOpener, LocalStore, Opener, Openers,
     ProviderSettings, SETTINGS_FILE, Settings, Store, StoreAddress, Stored, TransferError, Upload,
     UploadChecker, Uploaded, open, open_address, place_all,
 };

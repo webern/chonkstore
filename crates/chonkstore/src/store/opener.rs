@@ -4,8 +4,10 @@
 //! says which storage service the bucket is in. An [`Opener`] builds the store for the addresses
 //! of one scheme, and [`Openers`] is the set of them that a program chooses from.
 //!
-//! [`GcloudOpener`] is the one this crate has. A storage service that this crate does not know is
-//! added from any crate: it implements [`Opener`], and the program that wants it adds it to its
+//! This crate has two. [`GcloudOpener`] opens a `gs://` bucket of Google Cloud Storage, and
+//! [`LocalOpener`] opens a `local://` bucket, which is a directory of this machine that a test
+//! uses in place of a storage service. A storage service that this crate does not know is added
+//! from any crate: it implements [`Opener`], and the program that wants it adds it to its
 //! [`Openers`].
 
 use std::collections::BTreeMap;
@@ -13,7 +15,7 @@ use std::env;
 use std::ffi::OsString;
 use std::path::Path;
 
-use chonkstore_storage::{Bucket, BucketAddress, Curl, Gcloud, GoogleCloudStorage, Scheme};
+use chonkstore_storage::{Bucket, BucketAddress, Curl, Gcloud, GoogleCloudStorage, Local, Scheme};
 
 use super::Store;
 use super::bucket::{Advice, BucketStore};
@@ -150,17 +152,79 @@ impl Opener for GcloudOpener {
     }
 }
 
+/// Opens a `local://` bucket, which is a directory of this machine: a
+/// [`Local`](crate::storage::Local), for tests. It does not need a network or a sign-in.
+///
+/// A program that opens its store through [`Openers`] and a settings file is tested with it as
+/// it is, by a settings file that names a `local://` address and a temp directory. The store is
+/// a [`BucketStore`], so everything the program does with a bucket is done: the names of the
+/// objects, the root of the address, the checksum of each upload and the pages of a listing.
+///
+/// It has one setting, `dir`, which it needs: the directory the buckets are kept in. The bucket
+/// at `local://<name>` is the directory `<dir>/<name>`, which the first upload makes. A `dir`
+/// that is not absolute is taken from the directory the program runs in.
+///
+/// ```toml
+/// store = "local://example-bucket"
+///
+/// [local]
+/// dir = "/tmp/buckets"
+/// ```
+///
+/// An address that the environment variable of the program names is opened with the `dir` of
+/// the settings file, when the file names a `local://` address too.
+///
+/// # Examples
+///
+/// ```
+/// use chonkstore::{Openers, Settings, Store};
+///
+/// let dir = tempfile::tempdir()?;
+/// let text = format!(
+///     "store = \"local://example-bucket/chonks\"\n[local]\ndir = '{}'\n",
+///     dir.path().display()
+/// );
+/// let store = Openers::default().open_settings(Settings::parse(&text)?)?;
+/// assert_eq!(store.identity(), "local://example-bucket/chonks");
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LocalOpener;
+
+impl Opener for LocalOpener {
+    fn scheme(&self) -> Scheme {
+        Scheme::LOCAL
+    }
+
+    fn open(
+        &self,
+        address: BucketAddress,
+        settings: &mut ProviderSettings,
+    ) -> Result<Box<dyn Store>> {
+        let dir = settings.take("dir").ok_or_else(|| {
+            error!(
+                InvalidInput,
+                "a `local://` store is kept in a directory, which `dir` in the `[local]` table \
+                 of the settings file names, and no `dir` is set"
+            )
+        })?;
+        let bucket = Local::new(address, dir)
+            .map_err(|e| error!(InvalidInput, source = e, "opening the store"))?;
+        Ok(Box::new(BucketStore::new(bucket)))
+    }
+}
+
 /// The openers a program chooses from when it opens a store, one for each scheme.
 ///
 /// [`Openers::default`] is the set the `chonkstore` command uses, which has [`GcloudOpener`] for
-/// `gs://`. A program that also reaches another storage service adds the opener of that service
-/// with [`Openers::with`], as the example of [`Opener`] does. The default set is built the same
-/// way:
+/// `gs://` and [`LocalOpener`] for `local://`. A program that also reaches another storage
+/// service adds the opener of that service with [`Openers::with`], as the example of [`Opener`]
+/// does. The default set is built the same way:
 ///
 /// ```
-/// use chonkstore::{GcloudOpener, Openers};
+/// use chonkstore::{GcloudOpener, LocalOpener, Openers};
 ///
-/// let openers = Openers::empty().with(GcloudOpener);
+/// let openers = Openers::empty().with(GcloudOpener).with(LocalOpener);
 /// ```
 ///
 /// A set has one opener for a scheme. Adding an opener for a scheme the set already has replaces
@@ -328,10 +392,11 @@ impl Openers {
     }
 }
 
-/// The set the `chonkstore` command uses: [`GcloudOpener`], for `gs://`.
+/// The set the `chonkstore` command uses: [`GcloudOpener`], for `gs://`, and [`LocalOpener`], for
+/// `local://`.
 impl Default for Openers {
     fn default() -> Self {
-        Self::empty().with(GcloudOpener)
+        Self::empty().with(GcloudOpener).with(LocalOpener)
     }
 }
 
@@ -518,12 +583,12 @@ mod test {
         assert_eq!(
             message(None)?,
             "invalid input: chonkstore/store.toml names the store s4://example-bucket: `s4://` \
-             is not a kind of bucket address this program knows. It knows `fake://`, `gs://`"
+             is not a kind of bucket address this program knows. It knows `fake://`, `gs://`, `local://`"
         );
         assert_eq!(
             message(Some("ftp://other-bucket/tmp"))?,
             "invalid input: CHONKSTORE_STORE names the store ftp://other-bucket/tmp: `ftp://` is \
-             not a kind of bucket address this program knows. It knows `fake://`, `gs://`"
+             not a kind of bucket address this program knows. It knows `fake://`, `gs://`, `local://`"
         );
         let address = StoreAddress::parse("gs://example-bucket".as_ref())?;
         let none = Openers::empty().open_address(address).err();

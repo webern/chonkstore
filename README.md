@@ -135,6 +135,10 @@ crate, without a change to this repository: the crate implements the `Opener` tr
 and a program gives it to `Openers` when it opens the store. The README of `chonkstore-storage` has
 the steps.
 
+chonkstore also opens `local://`, a bucket that is a directory of the machine, which is for tests.
+A program built on the library points the settings of a test repository at a temp directory, and
+its tests do not need a network or a sign-in.
+
 The descriptions and the lock lines of the chonks are reached through the `Records` trait.
 `GitRecords` keeps them as the files in git this README describes, and a program hands it to each
 command in the `Workspace`. A program that keeps them somewhere else, such as a database,
