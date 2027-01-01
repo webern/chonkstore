@@ -110,6 +110,6 @@ does not open pull requests here.
 ## CI Doctrine
 
 Workflows name each action by commit SHA. Automatic jobs should keep dependencies up-to-date,
-including the tools we use. Every job has the least `permissions` it needs, declared on it or on the workflow. A
-release is a read-only verify job, then a build job per target, then one privileged publish job that
-runs only after the others pass; the `/chonkstore-release` skill has the procedure.
+including the tools we use. Every job has the least `permissions` it needs, declared on it or on the
+workflow. A release is a read-only verify job, then a build job per target, then one privileged
+publish job that runs only after the others pass; the `/chonkstore-release` skill has the procedure.
