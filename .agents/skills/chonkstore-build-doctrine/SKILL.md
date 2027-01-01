@@ -82,9 +82,32 @@ ones stay out of help.
 
 Target definitions in the file follow the order of help, with `set` targets first.
 
+## Updates
+
+Renovate keeps the crates, the actions, the tools the Makefile installs and the toolchain up to
+date; `.github/renovate.json5` has the settings, with a comment on each. What I want from it:
+
+- Few pull requests. The crates come in one, the actions in one, the tools in one.
+- A release is not taken on the day it is published. Every update waits a week, and the actions
+  two, since they run with the permissions of a release.
+- A fix for a known vulnerability does not wait. It comes alone and at once.
+- An update that should not break anything merges itself when CI passes. A major version, and the
+  toolchain, wait for a person.
+
+The wait is there because a commit SHA or a `Cargo.lock` only stops a release from changing after
+it is named. Neither helps against a release that was malicious from the start. Time does, because
+such a release is usually found and pulled within days.
+
+`make check-deny` refuses a crate with an advisory, a yanked crate, and a crate from anywhere but
+crates.io, but it only runs when something is pushed. The Dependabot alerts of the repository watch
+between pushes, and Renovate opens its security fixes from them, so they stay on. Dependabot itself
+does not open pull requests here.
+
+A new tool in the Makefile needs the `# renovate:` comment above its version, or nothing updates it.
+
 ## CI Doctrine
 
-Workflows name each action by commit SHA with the version and date in a trailing comment; dependabot
-bumps them. Every job has the least `permissions` it needs, declared on it or on the workflow. A
+Workflows name each action by commit SHA with the version in a trailing comment, as `# v1.2.3` and
+nothing more, so that Renovate can move the two together. Every job has the least `permissions` it needs, declared on it or on the workflow. A
 release is a read-only verify job, then a build job per target, then one privileged publish job that
 runs only after the others pass; the `/chonkstore-release` skill has the procedure.
