@@ -30,7 +30,7 @@ use std::fmt;
 
 pub use backup::{BackupReport, backup};
 pub use check::{CheckReport, check};
-pub use copy::{Copied, CopyReport, copy_into_directory, copy_store};
+pub use copy::{Copied, CopyReport, CopyRoute, copy_between, copy_into_directory, copy_store};
 pub use drop::{DropReport, drop_fetched};
 pub use fetch::{FetchReport, LeftAlone, fetch};
 pub use ls::{Listed, ListedChonk, ls};
