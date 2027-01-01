@@ -5,3 +5,4 @@ mod checked;
 mod determinism;
 mod embedded;
 pub(crate) mod fixture;
+mod shelf;

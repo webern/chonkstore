@@ -48,8 +48,8 @@ chonkstore/
   are not part of the library. They are built only with the cargo feature `cli`, which is on by
   default, and `make check-library` checks that the library does not need it.
 
-`crates/chonkstore-storage/` has the `Provider`, `TokenSource` and `Transport` traits and the ones
-that implement them. Its README says how to add one.
+`crates/chonkstore-storage/` has the `Objects`, `Provider`, `TokenSource` and `Transport` traits
+and the ones that implement them. Its README says how to add one.
 
 ## Build
 

@@ -11,6 +11,7 @@ use crate::address::BucketAddress;
 use crate::check::{Digest, UploadCheck};
 use crate::error::{Error, ErrorKind, Result, error};
 use crate::name::ObjectName;
+use crate::objects::Objects;
 use crate::provider::{Listed, Operation, Page, PageToken, Provider, Uploaded};
 use crate::transport::Transport;
 
@@ -57,7 +58,7 @@ pub struct PageRequest {
 }
 
 /// A bucket in the storage service that the provider `P` speaks to, reached over the transport
-/// `X`.
+/// `X`. It is the [`Objects`] of a service where each operation is one HTTP request.
 ///
 /// Each operation takes a batch and answers each request of it on its own, in the order asked, so
 /// that one failure does not hide which others succeeded. The outer `Err` of an operation is a
@@ -367,6 +368,34 @@ impl<P: Provider, X: Transport> Bucket<P, X> {
             ))
         });
         Ok(answers)
+    }
+}
+
+/// What a bucket built from a provider and a transport does is what [`Objects`] asks for, so a
+/// caller written against the trait takes one.
+impl<P: Provider, X: Transport> Objects for Bucket<P, X> {
+    fn address(&self) -> &BucketAddress {
+        Self::address(self)
+    }
+
+    fn upload_check(&self) -> UploadCheck {
+        Self::upload_check(self)
+    }
+
+    fn exists(&self, names: &[ObjectName]) -> Result<Vec<Result<bool>>> {
+        Self::exists(self, names)
+    }
+
+    fn download(&self, requests: &[Download]) -> Result<Vec<Result<()>>> {
+        Self::download(self, requests)
+    }
+
+    fn upload(&self, requests: &[Upload]) -> Result<Vec<Result<Uploaded>>> {
+        Self::upload(self, requests)
+    }
+
+    fn list_pages(&self, requests: &[PageRequest]) -> Result<Vec<Result<Page>>> {
+        Self::list_pages(self, requests)
     }
 }
 

@@ -43,6 +43,7 @@ is built from a token source.
 
 | Trait         | What it does                          | What the crate has                                 |
 |---------------|---------------------------------------|----------------------------------------------------|
+| `Objects`     | does what a bucket does, by name      | `Bucket`, built from a provider and a transport    |
 | `Provider`    | speaks the API of one storage service | `GoogleCloudStorage`, for `gs://`                  |
 | `Transport`   | sends HTTP requests                   | `Curl`, which runs the `curl` program              |
 |               |                                       | `Https`, which sends from Rust                     |
@@ -60,20 +61,44 @@ once more. The transport knows nothing of any storage service.
 
 ## Adding a provider, a token source or a transport
 
-Each of the three is a trait, and a new one is a new type that implements it. The rest of the crate
-does not change.
+A storage service is added at one of two levels, and each is a trait.
+
+| Level      | What it is                                   | Use it when                               |
+|------------|----------------------------------------------|-------------------------------------------|
+| `Provider` | the requests of a service, and their answers | one operation is one HTTP request         |
+| `Objects`  | what a bucket does with objects by name      | the service does not fit one request each |
+
+`Provider` is the short way. The provider writes the HTTP request that asks its service for each
+operation and says what the answer means. `Bucket` does the rest for it: it sends a batch in runs,
+has a refused sign-in renewed and sends once more, keeps every name under the root of the address,
+and reads the pages of a listing. Google Cloud Storage is reached this way, and so is any service
+that answers whether an object is there, a download, an upload that does not overwrite and a page
+of a listing with one request each.
+
+`Objects` is for the rest. It has the four operations of a bucket, each on a batch of names: which
+are there, download, upload if absent, and one page of a listing. Whoever implements it decides
+how each is done, so an operation can take several requests, as an upload in parts does, or ask the
+service where to send before it sends, or not be HTTP, as with SFTP. The trait says what its
+callers rely on, such as an upload that leaves an object that is there as it was. A `Bucket` is an
+`Objects`, and a caller written against the trait, as `BucketStore` of the `chonkstore` crate is,
+takes either.
+
+With a `Provider`, each of these is a new type that implements a trait, and the rest of the crate
+does not change:
 
 - A storage service: implement `Provider` for it, and choose the scheme of its addresses, which
   `Provider::scheme` gives. `Scheme::from_static("s3")` makes one, and as a constant it is checked
-  when the program is compiled. `Provider::place` checks what follows the scheme in an address by
-  the rules of the service, and gives the type the provider writes its requests from, its
-  `Provider::Place`. Its provider decides how requests are authorized, so a service that signs each
-  request with a key fits as well as one that takes a token. `Provider::upload_check` says which
-  checksum the service verifies an upload against: `UploadCheck::Sha256`, an `Algorithm` such as
-  `Algorithm::CRC32C`, or `UploadCheck::Unverified` for a service that does not verify one. A
-  checksum this crate does not compute is an `Algorithm` the provider makes from a `CheckHasher`
-  of its own, which can be in the crate of the provider with the hash library it needs.
-  `src/google/` is the one to read first.
+  when the program is compiled. `src/google/` is the one to read first. A provider decides three
+  more things:
+  - `Provider::place` checks what follows the scheme in an address by the rules of the service,
+    and gives the type the provider writes its requests from, its `Provider::Place`.
+  - How requests are authorized, so a service that signs each request with a key fits as well as
+    one that takes a token.
+  - `Provider::upload_check` says which checksum the service verifies an upload against:
+    `UploadCheck::Sha256`, an `Algorithm` such as `Algorithm::CRC32C`, or `UploadCheck::Unverified`
+    for a service that does not verify one. A checksum this crate does not compute is an
+    `Algorithm` the provider makes from a `CheckHasher` of its own, which can be in the crate of
+    the provider with the hash library it needs.
 - A way to sign in: implement `TokenSource`, which gives an access token and says how long it has
   left. The provider keeps the token and asks for a new one when it is about to expire or the
   service refuses it. `Gcloud` is the short example, and `SignIn` the long one.
@@ -84,8 +109,9 @@ does not change.
 The tests of a provider run against a transport that the test writes, which answers from memory, so
 they need no network. A new provider is tested the same way.
 
-None of the three has to be in this crate. A crate of its own that depends on this one implements
-the trait, and a `Bucket` takes it as it takes the ones here.
+None of these has to be in this crate. A crate of its own that depends on this one implements the
+trait, and a `Bucket` takes it as it takes the ones here. An `Objects` is tested against a stand-in
+for its service that the test writes.
 
 ### Having chonkstore use it
 
@@ -99,9 +125,11 @@ chooses from. The default set has
 So a provider in another crate reaches chonkstore in three steps, none of which changes this
 repository:
 
-1. Implement `Provider` for the service, with a scheme of its own.
+1. Implement `Provider` for the service, with a scheme of its own, or implement `Objects` when
+   the service does not fit a provider.
 2. Implement `Opener` for that scheme. Its `open` builds a `Bucket` from the provider and a
-   transport, and hands it to `BucketStore::new`.
+   transport, and hands it to `BucketStore::new`. An `Objects` is handed to `BucketStore::new` as
+   it is.
 3. In the program, open the store with `Openers::default().with(<the opener>)`. A `store.toml` that
    names an address of the new scheme then opens through it.
 
@@ -164,7 +192,7 @@ place of `GcloudOpener`. `TokenSource` and `Transport` are implemented for a box
 choose which to use when it runs.
 
 A program can also leave `Openers` aside, build a `Bucket` from the provider and the transport it
-brings, and hand it to `BucketStore::new` itself.
+brings, or an `Objects` of its own, and hand it to `BucketStore::new` itself.
 
 ## Signing in from an app
 
