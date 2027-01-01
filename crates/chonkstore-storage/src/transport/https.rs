@@ -23,7 +23,7 @@ const STALLED: Duration = Duration::from_secs(30);
 
 /// How long one try of a request may take in all, however steadily its bytes move. A request that is
 /// sent a second time may take this long again.
-const IN_ALL: Duration = Duration::from_mins(5);
+const IN_ALL: Duration = Duration::from_secs(5 * 60);
 
 /// Sends requests from Rust, without running another program.
 ///

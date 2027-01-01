@@ -210,7 +210,10 @@ mod test {
     /// it, and adds how many were checked to `seen`.
     fn check_help(name: &str, mut command: clap::Command, seen: &mut usize) {
         *seen += 1;
-        let about = command.get_about().map_or_default(ToString::to_string);
+        let about = command
+            .get_about()
+            .map(ToString::to_string)
+            .unwrap_or_default();
         assert!(!about.is_empty(), "`{name}` has no about line");
         assert!(
             !about.contains('\n'),

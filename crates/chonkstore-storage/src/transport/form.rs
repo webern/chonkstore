@@ -8,7 +8,7 @@ use super::https::{Failure, config, distrusts, kind_of};
 use crate::error::{Error, ErrorKind, Result, error};
 
 /// How long a form may take in all, from looking up the server's name to the end of its answer.
-const IN_ALL: Duration = Duration::from_mins(1);
+const IN_ALL: Duration = Duration::from_secs(60);
 
 /// The longest answer that is read, in bytes.
 const LONGEST: u64 = 64 * 1024;

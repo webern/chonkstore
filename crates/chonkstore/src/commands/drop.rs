@@ -223,7 +223,9 @@ fn files_on_disk(
         return Ok(Vec::new());
     }
     let description = workspace.records.description(chonk)?;
-    let ignore = description.map_or_default(|description| description.ignore);
+    let ignore = description
+        .map(|description| description.ignore)
+        .unwrap_or_default();
     let walked = walk(&dir, &ignore, tree.names())
         .in_context(|| format!("in {}", tree.chonk_shown(chonk)))?;
     Ok(walked

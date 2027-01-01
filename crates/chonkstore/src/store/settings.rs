@@ -280,7 +280,7 @@ mod test {
 
         let refused = |rest: &str| {
             let error = Settings::parse(&format!("{store}{rest}")).err();
-            error.map_or_default(|error| error.to_string())
+            error.map(|error| error.to_string()).unwrap_or_default()
         };
         let unknown = "invalid input: unknown key `region`; the settings of a store have only \
                        `store`, and the table `[s4]` for what opens a `s4://` store";
