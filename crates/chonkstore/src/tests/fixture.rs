@@ -1,6 +1,6 @@
 //! A repository and a local store in a temp directory, for tests of what reads both.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -15,7 +15,7 @@ use crate::model::{
     Sha256Hash,
 };
 use crate::repo::git;
-use crate::store::{LocalStore, Store, Upload};
+use crate::store::{Checked, Download, LocalStore, Store, Stored, TransferError, Upload, Uploaded};
 use crate::survey::Workspace;
 use crate::tree::ChonkTree;
 
@@ -188,6 +188,45 @@ impl Fixture {
             fs::create_dir_all(dir)?;
         }
         Ok(fs::write(file, text)?)
+    }
+}
+
+/// A store that fails every second download it is asked for.
+pub(crate) struct Flaky {
+    pub(crate) store: LocalStore,
+}
+
+impl Store for Flaky {
+    fn identity(&self) -> String {
+        self.store.identity()
+    }
+
+    fn exists(&self, keys: &[Key]) -> crate::Result<BTreeSet<Key>> {
+        self.store.exists(keys)
+    }
+
+    fn download(
+        &self,
+        requests: &[Download],
+    ) -> crate::Result<Vec<Result<Checked, TransferError>>> {
+        let download = |(place, request): (usize, &Download)| {
+            if place % 2 == 1 {
+                return Err(TransferError::Other("the network went away".to_owned()));
+            }
+            let outcomes = self.store.download(std::slice::from_ref(request)).ok();
+            outcomes
+                .and_then(|mut outcomes| outcomes.pop())
+                .unwrap_or(Err(TransferError::Other("no outcome".to_owned())))
+        };
+        Ok(requests.iter().enumerate().map(download).collect())
+    }
+
+    fn upload(&self, requests: &[Upload]) -> crate::Result<Vec<Result<Uploaded, TransferError>>> {
+        self.store.upload(requests)
+    }
+
+    fn list(&self, prefix: Prefix) -> crate::Result<Vec<Stored>> {
+        self.store.list(prefix)
     }
 }
 

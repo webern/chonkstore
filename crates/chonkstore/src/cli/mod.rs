@@ -144,6 +144,21 @@ pub(crate) enum Command {
         /// Where the copy is, such as /mnt/backup. It is created if missing.
         directory: PathBuf,
     },
+    /// Copy everything in one store into another, such as a backup into a bucket
+    #[command(long_about = help::COPY_LONG_ABOUT, after_long_help = help::COPY_EXAMPLES)]
+    Copy {
+        /// The store to copy from: a directory, or the address of a bucket, as gs://<bucket>
+        from: PathBuf,
+        /// The store to copy into: a directory, or the address of a bucket, as gs://<bucket>
+        to: PathBuf,
+        /// Stage a copy into a bucket here, and not in the system temp directory
+        ///
+        /// A copy into a bucket downloads a batch into a directory it makes here, uploads it,
+        /// and removes it. A batch is at most 500 objects and a gibibyte, unless one object alone
+        /// is larger.
+        #[arg(long, value_name = "DIR")]
+        staging: Option<PathBuf>,
+    },
 }
 
 /// How much to log. Each level includes the ones before it.
@@ -226,7 +241,7 @@ mod test {
     fn every_command_has_a_one_line_about_and_examples() {
         let mut seen = 0;
         check_help("chonkstore", Args::command(), &mut seen);
-        assert_eq!(seen, 8);
+        assert_eq!(seen, 9);
     }
 
     #[test]
@@ -305,10 +320,20 @@ mod test {
             rev: Some("origin/main".to_owned()),
         };
         assert_eq!(parse(&["ls", "--rev", "origin/main"]).ok(), Some(expected));
+        let expected = Command::Copy {
+            from: PathBuf::from("/mnt/backup"),
+            to: PathBuf::from("gs://example-bucket"),
+            staging: Some(PathBuf::from("/mnt/scratch")),
+        };
+        let copy = ["copy", "/mnt/backup", "gs://example-bucket", "--staging"];
+        let copy = [&copy[..], &["/mnt/scratch"]].concat();
+        assert_eq!(parse(&copy).ok(), Some(expected));
 
         let kind = |words: &[&str]| parse(words).err().map(|error| error.kind());
         assert_eq!(kind(&["fetch"]), Some(ErrorKind::MissingRequiredArgument));
         assert_eq!(kind(&["drop"]), Some(ErrorKind::MissingRequiredArgument));
+        let one_store = kind(&["copy", "/mnt/backup"]);
+        assert_eq!(one_store, Some(ErrorKind::MissingRequiredArgument));
         assert_eq!(
             kind(&["status", "--log-level", "loud"]),
             Some(ErrorKind::InvalidValue)

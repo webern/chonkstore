@@ -105,6 +105,7 @@ that moved, so a publish does not undo the change of someone else.
 | `drop`    | removes fetched files to free disk space, without deleting anything  |
 | `check`   | confirms that the store has everything the lock files name           |
 | `backup`  | makes a directory a copy of the store, copying only what it lacks    |
+| `copy`    | copies one store into another, such as a backup into a bucket        |
 
 `chonkstore --help` explains the terms and the work in full, and `chonkstore <command> --help` each
 command, with examples.

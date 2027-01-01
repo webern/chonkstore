@@ -1,20 +1,19 @@
 //! Backups of a local store into a directory, with no network.
 
-use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
+use super::backup;
 use super::log::{FILE, HEADER, HEADER_START, VERSION, machine};
-use super::{Backup, backup, copy_store};
 use crate::cache::ListingCache;
-use crate::commands::{check, count, fetch};
+use crate::commands::{check, count};
 use crate::model::{Day, Key, Kind, Prefix, Sha256Hash};
 use crate::repo::git;
-use crate::store::{Checked, Download, LocalStore, Store, Stored, TransferError, Upload, Uploaded};
+use crate::store::{LocalStore, Store, Stored};
 use crate::survey::Workspace;
-use crate::tests::fixture::{Fixture, chain, commit_all, run_git};
+use crate::tests::fixture::{Fixture, Flaky, chain, commit_all, run_git};
 
 const V1: [(&str, &[u8]); 3] = [
     ("work/meta.json", b"{}"),
@@ -65,13 +64,6 @@ fn backup_with(fixture: &Fixture, store: &dyn Store, directory: &Path) -> Result
 
 fn backup_into(fixture: &Fixture, directory: &Path) -> Result<String> {
     backup_with(fixture, &fixture.store, directory)
-}
-
-/// Copies `store` into `directory`, as a backup does.
-fn copy(store: &dyn Store, directory: &Path) -> Result<()> {
-    let report = copy_store(store, directory, &mut |_| {});
-    let report = report.map_err(|error| anyhow::anyhow!(chain(&error)))?;
-    Ok(report.result()?)
 }
 
 fn keys(store: &LocalStore, kind: Kind) -> Result<Vec<Stored>> {
@@ -280,45 +272,6 @@ fn a_bad_log_header() -> Result<()> {
     Ok(())
 }
 
-/// A store that fails every second download it is asked for.
-struct Flaky {
-    store: LocalStore,
-}
-
-impl Store for Flaky {
-    fn identity(&self) -> String {
-        self.store.identity()
-    }
-
-    fn exists(&self, keys: &[Key]) -> crate::Result<BTreeSet<Key>> {
-        self.store.exists(keys)
-    }
-
-    fn download(
-        &self,
-        requests: &[Download],
-    ) -> crate::Result<Vec<Result<Checked, TransferError>>> {
-        let download = |(place, request): (usize, &Download)| {
-            if place % 2 == 1 {
-                return Err(TransferError::Other("the network went away".to_owned()));
-            }
-            let outcomes = self.store.download(std::slice::from_ref(request)).ok();
-            outcomes
-                .and_then(|mut outcomes| outcomes.pop())
-                .unwrap_or(Err(TransferError::Other("no outcome".to_owned())))
-        };
-        Ok(requests.iter().enumerate().map(download).collect())
-    }
-
-    fn upload(&self, requests: &[Upload]) -> crate::Result<Vec<Result<Uploaded, TransferError>>> {
-        self.store.upload(requests)
-    }
-
-    fn list(&self, prefix: Prefix) -> crate::Result<Vec<Stored>> {
-        self.store.list(prefix)
-    }
-}
-
 /// A backup whose transfers fail keeps what it copied, but no listing, since the objects of a
 /// listing might be among the failures, and it does not log anything. Run again, it copies the
 /// rest, sweeping away a temp file a stopped process left behind.
@@ -393,9 +346,9 @@ fn a_damaged_object_in_the_backup() -> Result<()> {
     let message = format!("{error:#}");
     assert!(
         message.contains(&format!(
-            "failed: {} is 3 bytes here and 5 in the store. It is damaged: remove it, and run the \
-             backup again",
-            damaged.display()
+            "failed: {} is 3 bytes, and 5 bytes in {}. One of the two is damaged.",
+            damaged.display(),
+            fixture.store.identity()
         )),
         "{message}"
     );
@@ -405,64 +358,5 @@ fn a_damaged_object_in_the_backup() -> Result<()> {
     fs::remove_file(&damaged)?;
     backup_into(&fixture, &directory)?;
     assert_eq!(fs::read(&damaged)?, b"hello");
-    Ok(())
-}
-
-/// A store rebuilt from a backup directory serves a fetch: the store is lost, the backup is copied
-/// into a new one, and a fresh worktree fetches every file from it.
-#[test]
-fn a_restore_serves_a_fetch() -> Result<()> {
-    let fixture = Fixture::new()?;
-    fixture.publish("photos", &["*"], &V1)?;
-    let directory = fixture.beside("backup");
-    copy(&fixture.store, &directory)?;
-    fs::remove_dir_all(&fixture.store_dir)?;
-
-    let rebuilt_dir = fixture.beside("rebuilt");
-    copy(&LocalStore::new(&directory), &rebuilt_dir)?;
-
-    let rebuilt = LocalStore::new(&rebuilt_dir);
-    let cache = ListingCache::new(&fixture.beside("caches-2"), &rebuilt);
-    let workspace = Workspace {
-        store: &rebuilt,
-        cache: &cache,
-        ..fixture.workspace()
-    };
-    fetch(&workspace, &["photos"], None, &mut |_| {})?.result()?;
-    for (path, bytes) in V1 {
-        assert_eq!(
-            fs::read(fixture.tree().root().join("photos").join(path))?,
-            bytes
-        );
-    }
-    Ok(())
-}
-
-/// Only one backup at a time goes into a directory, and the lock is let go of when a backup ends.
-#[test]
-fn one_backup_at_a_time() -> Result<()> {
-    let fixture = Fixture::new()?;
-    let dir = fixture.beside("backup");
-    let held = Backup::open(&dir, &fixture.store)?;
-    let error = Backup::open(&dir, &fixture.store)
-        .err()
-        .context("it opened")?;
-    let message = error.to_string();
-    assert!(message.contains("another backup into"), "{message}");
-    drop(held);
-    Backup::open(&dir, &fixture.store)?;
-    Ok(())
-}
-
-/// A backup into the directory of the store is refused.
-#[test]
-fn not_into_the_store() -> Result<()> {
-    let fixture = Fixture::new()?;
-    fixture.publish("photos", &["*"], &V1)?;
-    let error = copy(&fixture.store, &fixture.store_dir)
-        .err()
-        .context("it copied")?;
-    let message = format!("{error:#}");
-    assert!(message.contains("is the store itself"), "{message}");
     Ok(())
 }
