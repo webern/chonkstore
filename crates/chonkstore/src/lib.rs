@@ -56,6 +56,8 @@
 //!
 //! [`copy_store`] does not need a worktree: it copies everything one store holds into another,
 //! which is how a bucket is restored from a backup or moved.
+//! [`copy_between`] is the same copy between two stores a person names, each by a directory or
+//! the address of a bucket, which is what the `copy` command runs.
 //!
 //! # Features
 //!
@@ -157,9 +159,10 @@ pub use chonkstore_storage::{BucketAddress, Digest, Scheme, UploadCheck};
 pub use cache::{ListingCache, Wanted};
 
 pub use commands::{
-    BackupReport, CheckReport, ChonkStatus, Copied, CopyReport, DropReport, FetchReport, LeftAlone,
-    Listed, ListedChonk, Progress, PublishReport, PublishedChonk, StatusReport, WouldUpload,
-    backup, check, copy_into_directory, copy_store, drop_fetched, fetch, ls, publish, status,
+    BackupReport, CheckReport, ChonkStatus, Copied, CopyReport, CopyRoute, DropReport, FetchReport,
+    LeftAlone, Listed, ListedChonk, Progress, PublishReport, PublishedChonk, StatusReport,
+    WouldUpload, backup, check, copy_between, copy_into_directory, copy_store, drop_fetched, fetch,
+    ls, publish, status,
 };
 pub use error::{Error, ErrorKind, Location, Result};
 pub use model::{

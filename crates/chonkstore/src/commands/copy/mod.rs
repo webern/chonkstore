@@ -15,6 +15,7 @@
 //! Either way the bytes of each thing are checked against the sha256 that names it before they
 //! reach the destination.
 
+mod between;
 mod directory;
 mod staged;
 #[cfg(test)]
@@ -24,6 +25,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
 
+pub use self::between::{CopyRoute, copy_between};
 pub(super) use self::directory::Directory;
 use self::staged::Staged;
 use super::{BATCH, Progress, count, counts, human_bytes};
@@ -46,7 +48,7 @@ pub struct Copied {
     pub bytes: u64,
 }
 
-/// What a [`copy_store`] or a [`copy_into_directory`] did. Its `Display` says what was added and
+/// What a [`copy_store`], a [`copy_into_directory`] or a [`copy_between`] did. Its `Display` says what was added and
 /// names each failure.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[must_use = "a copy that could not copy everything says so only in its report; see `result`"]

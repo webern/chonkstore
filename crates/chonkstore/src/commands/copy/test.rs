@@ -1,15 +1,22 @@
 //! Copies between local stores, with no network.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process;
 
 use anyhow::{Context, Result};
+use chonkstore_storage::{BucketAddress, Scheme};
 
-use super::{BATCH, BATCH_BYTES, Directory, batches, copy_into_directory, copy_store};
+use super::between::staging_dir;
+use super::{
+    BATCH, BATCH_BYTES, CopyRoute, Directory, batches, copy_between, copy_into_directory,
+    copy_store,
+};
+use crate::ErrorKind;
 use crate::cache::ListingCache;
 use crate::commands::fetch;
-use crate::model::{Key, Kind, Prefix, Sha256Hash};
-use crate::store::{LocalStore, Store, Stored};
+use crate::model::{Key, Kind, Names, Prefix, Sha256Hash};
+use crate::store::{LocalStore, Opener, Openers, ProviderSettings, Store, Stored};
 use crate::survey::Workspace;
 use crate::tests::fixture::{Fixture, Flaky, chain};
 
@@ -227,4 +234,124 @@ fn batches_are_bounded_by_count_and_by_bytes() {
         stored(1),
     ];
     assert_eq!(sizes(&large), [2, 1, 1, 1]);
+}
+
+/// The opener of a made-up storage service whose addresses start with `fake://`, which keeps the
+/// bucket at `<location>` in the directory `<dir>/<location>`. With it a copy into a bucket runs
+/// without a network.
+struct Fake {
+    dir: PathBuf,
+}
+
+impl Opener for Fake {
+    fn scheme(&self) -> Scheme {
+        Scheme::from_static("fake").expect("`fake` is a scheme")
+    }
+
+    fn open(
+        &self,
+        address: BucketAddress,
+        _settings: &mut ProviderSettings,
+    ) -> crate::Result<Box<dyn Store>> {
+        let dir = self.dir.join(address.location.as_str());
+        Ok(Box::new(LocalStore::new(dir)))
+    }
+}
+
+/// A copy between two stores that are named as a person names them opens a bucket with the
+/// openers of the program, stages a copy into a bucket in a directory that is gone afterwards,
+/// and copies into a directory without staging.
+#[test]
+fn a_copy_between_two_named_stores_opens_and_stages_as_needed() -> Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.publish("photos", &["*"], &V1)?;
+    let openers = Openers::empty().with(Fake {
+        dir: fixture.beside("buckets"),
+    });
+    let names = Names::default();
+    let staging = fixture.beside("scratch");
+    fs::create_dir(&staging)?;
+    let between = |from: &Path, to: &Path| {
+        let route = CopyRoute {
+            from,
+            to,
+            staging: Some(&staging),
+        };
+        copy_between(&openers, &names, &route, &mut |_| {})
+    };
+
+    let bucket = Path::new("fake://example-bucket");
+    let report = between(&fixture.store_dir, bucket)?;
+    report.result()?;
+    assert_eq!((report.copied.objects, report.copied.listings), (3, 2));
+    let in_bucket = LocalStore::new(fixture.beside("buckets/example-bucket"));
+    assert_eq!(all_keys(&in_bucket)?, all_keys(&fixture.store)?);
+    // The directory that was given to stage in is left, and what was made in it is not.
+    assert_eq!(fs::read_dir(&staging)?.count(), 0);
+
+    let copy_dir = fixture.beside("copy");
+    between(bucket, &copy_dir)?.result()?;
+    assert_eq!(
+        all_keys(&LocalStore::new(&copy_dir))?,
+        all_keys(&fixture.store)?
+    );
+    Ok(())
+}
+
+/// What cannot be a copy is refused before anything is written: a source directory that is not
+/// there, a mistyped address, and a bucket that no opener of the program opens.
+#[test]
+fn a_copy_between_stores_that_cannot_be_opened_is_refused() -> Result<()> {
+    let fixture = Fixture::new()?;
+    fs::create_dir_all(&fixture.store_dir)?;
+    let (openers, names) = (Openers::empty(), Names::default());
+    let missing = fixture.beside("missing");
+    let to = fixture.beside("to");
+    let refusal = |from: &Path, to: &Path| -> Result<String> {
+        let route = CopyRoute {
+            from,
+            to,
+            staging: None,
+        };
+        let error = copy_between(&openers, &names, &route, &mut |_| {}).err();
+        let error = error.context("it copied")?;
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+        Ok(error.to_string())
+    };
+
+    let expected = format!(
+        "invalid input: {} is not a directory. The store to copy from is a directory laid out as \
+         the store is, such as a backup, or the address of a bucket, such as gs://<bucket>",
+        missing.display()
+    );
+    assert_eq!(refusal(&missing, &to)?, expected);
+    assert!(!to.exists());
+
+    let mistyped = refusal(&fixture.store_dir, Path::new("gs://example-bucket/"))?;
+    assert!(
+        mistyped.contains("is not the address of a store"),
+        "{mistyped}"
+    );
+    let unknown = refusal(&fixture.store_dir, Path::new("gs://example-bucket"))?;
+    assert!(unknown.contains("It knows no kind of bucket"), "{unknown}");
+    Ok(())
+}
+
+/// The staging directory is named for the command of the program, which may be several words,
+/// and for this process.
+#[test]
+fn the_staging_directory_is_named_for_the_program() -> Result<()> {
+    let id = process::id();
+    let parent = Path::new("/mnt/scratch");
+    assert_eq!(
+        staging_dir(Some(parent), &Names::default()),
+        parent.join(format!("chonkstore-copy.{id}"))
+    );
+    let ours = Names::new("./our tool chonk", "OURTOOL_STORE")?;
+    assert_eq!(
+        staging_dir(Some(parent), &ours),
+        parent.join(format!(".-our-tool-chonk-copy.{id}"))
+    );
+    assert!(staging_dir(None, &ours).starts_with(std::env::temp_dir()));
+    Ok(())
 }

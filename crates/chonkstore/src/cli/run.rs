@@ -1,12 +1,11 @@
 //! What each command runs: the functions of the library, with their reports printed.
 
 use std::path::Path;
-use std::{env, fs, process};
 
 use chonkstore::{
-    ErrorKind, GitRecords, ListingCache, LocalStore, Locations, Progress, Result, Store,
-    StoreAddress, Workspace, backup, check, copy_into_directory, copy_store, drop_fetched, fetch,
-    ls, open, open_address, publish, repo_root, status,
+    CopyRoute, ErrorKind, GitRecords, ListingCache, LocalStore, Locations, Names, Openers,
+    Progress, Result, Store, Workspace, backup, check, copy_between, drop_fetched, fetch, ls, open,
+    publish, repo_root, status,
 };
 
 use super::{Args, Command};
@@ -76,39 +75,16 @@ fn directory_store(directory: &Path) -> Result<(Box<dyn Store>, ListingCache)> {
 }
 
 /// Copies the store `from` names into the one `to` names, and prints what it did. Each names a
-/// directory or the address of a bucket.
-///
-/// A copy into a directory goes straight into it. A copy into a bucket goes through a staging
-/// directory, which is made in `staging`, or in the system temp directory without it, and is
-/// removed at the end.
+/// directory or the address of a bucket, and `staging` is where a copy into a bucket is staged.
 fn copy(from: &Path, to: &Path, staging: Option<&Path>) -> Result<()> {
+    let route = CopyRoute { from, to, staging };
     let mut progress = |progress: &Progress| println!("{progress}");
-    let from = match StoreAddress::parse(from)? {
-        StoreAddress::Directory(directory) if !directory.is_dir() => {
-            let message = format!(
-                "{} is not a directory. The store to copy from is a directory laid out as the \
-                 store is, such as a backup, or the address of a bucket, such as gs://<bucket>",
-                directory.display()
-            );
-            return Err(chonkstore::Error::new(ErrorKind::InvalidInput, message));
-        }
-        address => open_address(address)?,
-    };
-    let report = match StoreAddress::parse(to)? {
-        StoreAddress::Directory(directory) => {
-            copy_into_directory(from.as_ref(), &directory, &mut progress)?
-        }
-        bucket @ StoreAddress::Bucket(_) => {
-            let to = open_address(bucket)?;
-            let staging = staging
-                .map_or_else(env::temp_dir, Path::to_path_buf)
-                .join(format!("chonkstore-copy.{}", process::id()));
-            let copied = copy_store(from.as_ref(), to.as_ref(), &staging, &mut progress);
-            // The copy removes what it stages, so only the directory is left.
-            let _ = fs::remove_dir_all(&staging);
-            copied?
-        }
-    };
+    let report = copy_between(
+        &Openers::default(),
+        &Names::default(),
+        &route,
+        &mut progress,
+    )?;
     print!("{report}");
     report.result()
 }
