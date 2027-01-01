@@ -49,7 +49,7 @@ const MOST_HEADS: usize = 100;
 /// # Ok(())
 /// # }
 /// ```
-pub struct BucketStore<P, X> {
+pub struct BucketStore<P: Provider, X> {
     bucket: Bucket<P, X>,
     advice: Advice,
 }
@@ -200,7 +200,7 @@ impl<P: Provider, X: Transport> BucketStore<P, X> {
                     let doing = format!(
                         "listing {} in the bucket {}",
                         address.full_name(&request.prefix),
-                        address.bucket
+                        address.location
                     );
                     self.refused(doing, &error)
                 })
@@ -410,7 +410,7 @@ mod test {
 
     use anyhow::{Context, Result};
     use chonkstore_storage::{
-        Action, Bucket, BucketAddress, BucketName, BucketRoot, Crc32c, Error, ErrorKind,
+        Action, Bucket, BucketAddress, BucketLocation, BucketRoot, Crc32c, Error, ErrorKind,
         GoogleCloudStorage, RUN, Request, Scheme, Token, TokenSource, Transport,
     };
 
@@ -499,7 +499,7 @@ mod test {
             store: BucketStore::new(Bucket::new(
                 BucketAddress {
                     scheme: Scheme::GS,
-                    bucket: BucketName::new("example-bucket")?,
+                    location: BucketLocation::new("example-bucket")?,
                     root: root.map(BucketRoot::new).transpose()?,
                 },
                 GoogleCloudStorage::new(Counter {

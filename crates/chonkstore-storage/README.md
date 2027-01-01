@@ -20,9 +20,15 @@ own.
 A bucket is reached at a `BucketAddress`, such as `gs://<bucket>` or `gs://<bucket>/<root>`. The
 text before `://` is the `Scheme`, which says which storage service the bucket is in. A scheme is
 any lowercase text of the shape a URL gives one, so an address is read whether or not this crate has
-a provider for its service. With a root,
-every name is a name under it and nothing outside it is touched, so a trial runs the same code as
-the real thing in a corner of the bucket.
+a provider for its service.
+
+What follows the scheme, up to the first slash, is the `BucketLocation`: where in the service the
+bucket is. Its meaning belongs to the service. For Google Cloud Storage it is the name of a bucket,
+and for another service it can be a host and a port, as in `sftp://nas.local:22/chonks`. The
+provider checks it by the rules of its service when the bucket is built.
+
+With a root, every name is a name under it and nothing outside it is touched, so a trial runs the
+same code as the real thing in a corner of the bucket.
 
 ## What a caller brings
 
@@ -53,9 +59,11 @@ does not change.
 
 - A storage service: implement `Provider` for it, and choose the scheme of its addresses, which
   `Provider::scheme` gives. `Scheme::from_static("s3")` makes one, and as a constant it is checked
-  when the program is compiled. Its provider decides how requests are authorized, so a service that
-  signs each request with a key fits as well as one that takes a token. `src/google/` is the one to
-  read first.
+  when the program is compiled. `Provider::place` checks what follows the scheme in an address by
+  the rules of the service, and gives the type the provider writes its requests from, its
+  `Provider::Place`. Its provider decides how requests are authorized, so a service that signs each
+  request with a key fits as well as one that takes a token. `src/google/` is the one to read
+  first.
 - A way to sign in: implement `TokenSource`, which gives an access token and says how long it has
   left. The provider keeps the token and asks for a new one when it is about to expire or the
   service refuses it. `Gcloud` is the short example, and `SignIn` the long one.
@@ -73,7 +81,8 @@ the trait, and a `Bucket` takes it as it takes the ones here.
 
 The `chonkstore` crate chooses what reaches a bucket by the scheme of its address. Its `Opener`
 trait has two methods: `scheme`, which says which addresses an opener takes, and `open`, which
-builds the store for one address. `Openers` is the set a program chooses from. The default set has
+builds the store for one address and the settings that go with it. `Openers` is the set a program
+chooses from. The default set has
 `GcloudOpener`, which opens `gs://` with `GoogleCloudStorage`, `Gcloud` and `Curl`, and is what the
 `chonkstore` command uses.
 
@@ -89,7 +98,8 @@ repository:
 ```rust
 use chonkstore::storage::{Bucket, Curl};
 use chonkstore::{
-    BucketAddress, BucketStore, Error, ErrorKind, Opener, Openers, Result, Scheme, Store,
+    BucketAddress, BucketStore, Error, ErrorKind, Opener, Openers, ProviderSettings, Result,
+    Scheme, Store,
 };
 
 const S3: Scheme = Scheme::from_static("s3").expect("`s3` is a scheme");
@@ -101,9 +111,14 @@ impl Opener for S3Opener {
         S3
     }
 
-    fn open(&self, address: BucketAddress) -> Result<Box<dyn Store>> {
+    fn open(
+        &self,
+        address: BucketAddress,
+        settings: &mut ProviderSettings,
+    ) -> Result<Box<dyn Store>> {
         // `S3Provider` is the `Provider` of step 1, whose `scheme` also gives `S3`.
-        let bucket = Bucket::new(address, S3Provider::new(), Curl)
+        let provider = S3Provider::new(settings.take("endpoint"), settings.take("region"));
+        let bucket = Bucket::new(address, provider, Curl)
             .map_err(|e| Error::new(ErrorKind::InvalidInput, "opening the store").with_source(e))?;
         Ok(Box::new(BucketStore::new(bucket)))
     }
@@ -111,6 +126,26 @@ impl Opener for S3Opener {
 
 let store = Openers::default().with(S3Opener).open(&repo, &locations)?;
 ```
+
+The `settings` are what `store.toml` says beyond the address, in the one table it may have, which
+is named for the scheme:
+
+```toml
+store = "s3://example-bucket"
+
+[s3]
+endpoint = "https://nas.example:9000"
+region = "home"
+```
+
+The keys of the table are the opener's to name. It takes each key it knows with
+`ProviderSettings::take`, and `Openers` refuses to open the store when a key is left, so a misspelt
+key is reported and not passed over. An opener with no settings, as `GcloudOpener` is, takes none.
+When `CHONKSTORE_STORE` names a bucket of the scheme that `store.toml` names, its opener is handed
+the same table.
+
+`store.toml` is committed, so a secret does not go in it. An opener takes a password, a key or a
+token from wherever the machine keeps secrets, or signs a person in, as a `TokenSource` does.
 
 An address whose scheme no opener of the set takes is an error that names the schemes the set does
 take. A set has one opener for a scheme, and adding a second replaces the first. So a program that

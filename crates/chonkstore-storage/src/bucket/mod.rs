@@ -72,8 +72,10 @@ pub struct PageRequest {
 /// When its address has a root, every name a caller gives or is given is a name under that root,
 /// and nothing outside the root is read, added or listed. So the same caller works at the top of
 /// a bucket or in a corner of it without knowing which.
-pub struct Bucket<P, X> {
+pub struct Bucket<P: Provider, X> {
     address: BucketAddress,
+    /// The location of the address, as the provider keeps it once it has checked it.
+    place: P::Place,
     provider: P,
     transport: X,
 }
@@ -84,7 +86,8 @@ impl<P: Provider, X: Transport> Bucket<P, X> {
     /// # Errors
     ///
     /// When the scheme of `address` is not the scheme of `provider`, as with a `gs://` address
-    /// and the provider of another service.
+    /// and the provider of another service, or when the location of `address` is not one the
+    /// service of `provider` can have, as [`Provider::place`] says.
     pub fn new(address: BucketAddress, provider: P, transport: X) -> Result<Self> {
         if address.scheme != provider.scheme() {
             return Err(error!(
@@ -94,8 +97,10 @@ impl<P: Provider, X: Transport> Bucket<P, X> {
                 provider.scheme()
             ));
         }
+        let place = provider.place(&address.location)?;
         Ok(Self {
             address,
+            place,
             provider,
             transport,
         })
@@ -318,7 +323,7 @@ impl<P: Provider, X: Transport> Bucket<P, X> {
     /// Has the provider write the requests for `operations` and the transport send them, and
     /// gives exactly one answer for each, whatever the transport gave.
     fn once(&self, operations: &[Operation]) -> Result<Vec<Result<u16>>> {
-        let requests = self.provider.requests(&self.address.bucket, operations)?;
+        let requests = self.provider.requests(&self.place, operations)?;
         if requests.len() != operations.len() {
             return Err(error!(
                 Failed,

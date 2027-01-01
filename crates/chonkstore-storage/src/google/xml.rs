@@ -2,8 +2,8 @@
 
 use anyhow::{Context, anyhow};
 
+use super::BucketName;
 use crate::error::Traced;
-use crate::name::BucketName;
 use crate::provider::{Listed, Page, PageToken};
 
 /// The host of the XML API.
@@ -117,7 +117,7 @@ mod test {
     use anyhow::{Context, Result};
 
     use super::{list_url, object_url, parse_page};
-    use crate::name::BucketName;
+    use crate::google::BucketName;
     use crate::provider::{Listed, Page, PageToken};
 
     #[test]

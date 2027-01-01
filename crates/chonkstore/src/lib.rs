@@ -157,8 +157,8 @@ pub use model::{
 pub use repo::{LockFiles, repo_root};
 pub use store::{
     Advice, BucketStore, Checked, Download, GcloudOpener, LocalStore, Opener, Openers,
-    SETTINGS_FILE, Settings, Store, StoreAddress, Stored, TransferError, Upload, Uploaded, open,
-    open_address, place_all,
+    ProviderSettings, SETTINGS_FILE, Settings, Store, StoreAddress, Stored, TransferError, Upload,
+    Uploaded, open, open_address, place_all,
 };
 pub use survey::{Seen, Survey, Workspace, queries};
 pub use tree::{ChonkTree, Fetched, FileLock, Found, LocalIndex, Modified, OnDisk, Walked, walk};

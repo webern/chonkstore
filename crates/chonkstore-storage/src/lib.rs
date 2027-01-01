@@ -3,8 +3,8 @@
 //! A [`Bucket`] asks whether objects are there, downloads them to files, adds files as new
 //! objects, and lists names by prefix. It never overwrites or deletes. Object names are whatever
 //! the caller makes them: this crate knows nothing of how a caller lays out its part of the
-//! bucket. A [`BucketAddress`] says which service and which bucket, and can name a root that
-//! everything the caller does is kept under.
+//! bucket. A [`BucketAddress`] says which service and where in it the bucket is, and can name a
+//! root that everything the caller does is kept under.
 //!
 //! A bucket is built from two things its caller chooses:
 //!
@@ -42,7 +42,10 @@
 //! ```
 //!
 //! A scheme is any text of the right shape, so a provider written in another crate brings a
-//! scheme of its own, and an address of that scheme is read as any other is.
+//! scheme of its own, and an address of that scheme is read as any other is. What follows the
+//! scheme, the [`BucketLocation`], is checked by the provider, so each service has its own rules
+//! for it: the names Google Cloud Storage gives buckets are the rules of [`GoogleCloudStorage`],
+//! and a provider that is reached at a host and a port takes those.
 //!
 //! Every failure is an [`Error`], whose [`ErrorKind`] says what the caller can do about it.
 
@@ -58,14 +61,14 @@ mod provider;
 mod token;
 mod transport;
 
-pub use self::address::{BucketAddress, BucketRoot, Scheme};
+pub use self::address::{BucketAddress, BucketLocation, BucketRoot, Scheme};
 pub use self::bucket::{Bucket, Download, PageRequest, RUN, Upload};
 pub use self::crc32c::{Crc32c, Crc32cHasher};
 pub use self::error::{Error, ErrorKind, Location, Result};
+pub use self::google::{BucketName, Gcloud, GoogleCloudStorage};
 #[cfg(feature = "https")]
 pub use self::google::{ClientId, Keep, SignIn, SignInRequest};
-pub use self::google::{Gcloud, GoogleCloudStorage};
-pub use self::name::{BucketName, InvalidName, ObjectName};
+pub use self::name::{InvalidName, ObjectName};
 pub use self::provider::{Listed, Operation, Page, PageToken, Provider, Uploaded};
 pub use self::token::{Token, TokenSource};
 #[cfg(feature = "https")]

@@ -9,14 +9,30 @@
 //! Every program that uses the store reads the file through [`Settings`], so that they agree on
 //! which store it is.
 //!
+//! What opens the store may need to be told more than the address: the endpoint of a server that
+//! is not the usual one of its service, a region, an account. Those go in one table, named for
+//! the scheme of the address, and are handed to the [`Opener`](super::Opener) of that scheme as
+//! [`ProviderSettings`]:
+//!
+//! ```toml
+//! store = "s3://example-bucket"
+//!
+//! [s3]
+//! endpoint = "https://nas.example:9000"
+//! ```
+//!
+//! The file is committed, so it is no place for a password, a key or a token. An opener takes
+//! those from where the machine keeps secrets, or signs a person in.
+//!
 //! A person who is trying something out sets an environment variable to work somewhere else:
 //! the one the [`Names`](crate::Names) of the program name, which is `CHONKSTORE_STORE` for the
 //! `chonkstore` command. [`Openers::open`](super::Openers::open) reads both.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use chonkstore_storage::BucketAddress;
+use chonkstore_storage::{BucketAddress, Scheme};
 use toml::{Table, Value};
 
 use crate::error::{InContext, Result, error};
@@ -35,6 +51,7 @@ pub const SETTINGS_FILE: &str = "store.toml";
 ///
 /// let settings = Settings::parse("store = \"gs://example-bucket/chonks\"\n")?;
 /// assert_eq!(settings.store.to_string(), "gs://example-bucket/chonks");
+/// assert!(settings.provider.is_empty());
 /// # Ok::<(), chonkstore::Error>(())
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,6 +60,78 @@ pub struct Settings {
     /// scheme says which storage service the bucket is in, and may be one that nothing in the
     /// program opens: [`Openers`](super::Openers) reports that when the store is opened.
     pub store: BucketAddress,
+    /// What the table named for the scheme of `store` says, for whatever opens the store. It is
+    /// empty when the file does not have that table.
+    pub provider: ProviderSettings,
+}
+
+/// The settings of a store that are for whatever opens it, such as the endpoint of its server:
+/// the keys of the table of the settings file that is named for the scheme of the address, with
+/// the text each is set to.
+///
+/// An [`Opener`](super::Opener) is handed them when it opens the store, and takes each key it
+/// knows with [`ProviderSettings::take`]. A key that is still there when the opener is done is
+/// one that nothing reads, and [`Openers`](super::Openers) refuses to open the store for it, so
+/// that a setting without an effect, a misspelt one say, is reported.
+///
+/// The settings file is committed, so these are never secrets.
+///
+/// # Examples
+///
+/// ```
+/// use chonkstore::Settings;
+///
+/// let text = "store = \"s3://example-bucket\"\n[s3]\nendpoint = \"https://nas.example:9000\"\n";
+/// let mut settings = Settings::parse(text)?.provider;
+/// assert_eq!(settings.take("endpoint").as_deref(), Some("https://nas.example:9000"));
+/// assert_eq!(settings.take("region"), None);
+/// assert!(settings.is_empty());
+/// # Ok::<(), chonkstore::Error>(())
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProviderSettings {
+    /// The text each key is set to, less the keys that were taken.
+    values: BTreeMap<String, String>,
+}
+
+impl ProviderSettings {
+    /// No settings, which is what a store has when nothing but its address is known, as when an
+    /// environment variable names it.
+    #[must_use]
+    pub fn none() -> Self {
+        Self::default()
+    }
+
+    /// Takes the text that `key` is set to, or gives `None` when the settings do not have the
+    /// key. A key that was taken is not there to take again.
+    pub fn take(&mut self, key: &str) -> Option<String> {
+        self.values.remove(key)
+    }
+
+    /// Whether no key is left: there were none, or every one was taken.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+
+    /// The keys that are left, in the order of their names.
+    pub fn keys(&self) -> impl Iterator<Item = &str> {
+        self.values.keys().map(String::as_str)
+    }
+
+    /// Reads the settings from `table`, the table of the settings file named for `scheme`.
+    fn from_table(scheme: &Scheme, table: Table) -> Result<Self> {
+        let text = |(key, value): (String, Value)| match value {
+            Value::String(text) => Ok((key, text)),
+            _ => Err(error!(
+                InvalidInput,
+                "`{key}` in `[{scheme}]` is not a string"
+            )),
+        };
+        Ok(Self {
+            values: table.into_iter().map(text).collect::<Result<_>>()?,
+        })
+    }
 }
 
 impl Settings {
@@ -58,8 +147,12 @@ impl Settings {
     /// # Errors
     ///
     /// Fails with [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) if the text is not
-    /// TOML, if `store` is missing or is not the address of a bucket, or if the file has any
-    /// other key, so that a setting without an effect is reported.
+    /// TOML, if `store` is missing or is not the address of a bucket, or if the table named for
+    /// the scheme of the address is not a table of strings.
+    ///
+    /// It fails the same way if the file has any other key, so that a setting without an effect
+    /// is reported. The keys inside the table belong to whatever opens the store, which is not
+    /// known here, so a key there that nothing reads is reported when the store is opened.
     pub fn parse(text: &str) -> Result<Self> {
         let mut table: Table = text.parse().map_err(|e: toml::de::Error| {
             error!(InvalidInput, source = e, "it is not valid TOML")
@@ -75,13 +168,20 @@ impl Settings {
                 ));
             }
         };
+        let scheme = &store.scheme;
+        let provider = match table.remove(scheme.as_str()) {
+            Some(Value::Table(table)) => ProviderSettings::from_table(scheme, table)?,
+            Some(_) => return Err(error!(InvalidInput, "`{scheme}` is not a table")),
+            None => ProviderSettings::none(),
+        };
         if let Some(key) = table.keys().next() {
             return Err(error!(
                 InvalidInput,
-                "unknown key `{key}`; the settings of a store have only `store`"
+                "unknown key `{key}`; the settings of a store have only `store`, and the table \
+                 `[{scheme}]` for what opens a `{scheme}://` store"
             ));
         }
-        Ok(Self { store })
+        Ok(Self { store, provider })
     }
 
     /// The settings of the repository at `repo`, from the settings file in the lock directory
@@ -152,7 +252,7 @@ mod test {
             "store = \"example-bucket\"\n",
             "store = \"/a/directory\"\n",
             "store = \"GS://example-bucket\"\n",
-            "store = \"gs://a\"\n",
+            "store = \"gs:// a\"\n",
             "store = \"gs://example-bucket/root/\"\n",
             "store = 3\n",
             "bucket = \"example-bucket\"\n",
@@ -160,10 +260,42 @@ mod test {
         ] {
             assert!(Settings::parse(bad).is_err(), "{bad:?} was read");
         }
-        let unknown = Settings::parse("store = \"gs://example-bucket\"\nregion = \"x\"\n");
+        Ok(())
+    }
+
+    /// The table named for the scheme of the address is for whatever opens the store. Every
+    /// other key is one that nothing reads, a table for another scheme among them.
+    #[test]
+    fn the_settings_keep_one_table_for_what_opens_the_store() -> Result<()> {
+        let store = "store = \"s4://nas.example:9000/chonks\"\n";
+        let mut provider = Settings::parse(&format!(
+            "{store}[s4]\nendpoint = \"https://nas.example\"\nregion = \"home\"\n"
+        ))?
+        .provider;
+        assert_eq!(provider.keys().collect::<Vec<_>>(), ["endpoint", "region"]);
+        assert_eq!(provider.take("region").as_deref(), Some("home"));
+        assert_eq!(provider.take("region"), None);
+        assert_eq!(provider.keys().collect::<Vec<_>>(), ["endpoint"]);
+        assert!(Settings::parse(store)?.provider.is_empty());
+
+        let refused = |rest: &str| {
+            let error = Settings::parse(&format!("{store}{rest}")).err();
+            error.map_or_default(|error| error.to_string())
+        };
+        let unknown = "invalid input: unknown key `region`; the settings of a store have only \
+                       `store`, and the table `[s4]` for what opens a `s4://` store";
+        assert_eq!(refused("region = \"x\"\n"), unknown);
         assert_eq!(
-            unknown.err().map(|error| error.to_string()).as_deref(),
-            Some("invalid input: unknown key `region`; the settings of a store have only `store`")
+            refused("[gs]\nendpoint = \"x\"\n"),
+            unknown.replace("`region`", "`gs`")
+        );
+        assert_eq!(
+            refused("s4 = \"x\"\n"),
+            "invalid input: `s4` is not a table"
+        );
+        assert_eq!(
+            refused("[s4]\nport = 9000\n"),
+            "invalid input: `port` in `[s4]` is not a string"
         );
         Ok(())
     }
