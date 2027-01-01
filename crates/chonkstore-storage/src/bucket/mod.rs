@@ -1,0 +1,357 @@
+//! The bucket: asking whether objects are there, downloading them, adding them and listing them,
+//! through whichever [`Provider`] and [`Transport`] its caller chose.
+
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::address::BucketAddress;
+use crate::crc32c::Crc32c;
+use crate::error::{Error, ErrorKind, Result, error};
+use crate::name::ObjectName;
+use crate::provider::{Listed, Operation, Page, PageToken, Provider, Uploaded};
+use crate::transport::Transport;
+
+/// How many requests of a batch are sent at a time. The provider authorizes the requests of one
+/// run together, so with a provider that uses an access token they all carry the token the run
+/// started with, which has at least five minutes left then.
+///
+/// A caller that wants to act on some answers before the rest are asked for, as when it keeps what
+/// was downloaded before a sign-in was lost, gives a batch this many requests at a time.
+pub const RUN: usize = 200;
+
+/// A request to copy the object `name` out of the bucket into the file `into`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Download {
+    /// The object to copy.
+    pub name: ObjectName,
+    /// The file the bytes are written to, replacing what is there. Its directory must exist.
+    pub into: PathBuf,
+}
+
+/// A request to add the bytes of the file `source` to the bucket as the object `name`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Upload {
+    /// The name the object is to have.
+    pub name: ObjectName,
+    /// The file whose bytes are stored.
+    pub source: PathBuf,
+    /// The CRC-32C of the bytes the caller means to store. The bucket refuses an upload whose
+    /// bytes do not have it, so a file that changed after the caller read it is not stored.
+    pub crc32c: Crc32c,
+}
+
+/// A request for one page of the names in the bucket that start with `prefix`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageRequest {
+    /// The start of the names to list, such as `scans/2026/`. An empty prefix lists the bucket.
+    pub prefix: String,
+    /// `None` for the first page, and otherwise [`Page::next`] of the page before.
+    pub after: Option<PageToken>,
+}
+
+/// A bucket in the storage service that the provider `P` speaks to, reached over the transport
+/// `X`.
+///
+/// Each operation takes a batch and answers each request of it on its own, in the order asked, so
+/// that one failure does not hide which others succeeded. The outer `Err` of an operation is a
+/// failure of the whole batch, such as a sign-in that cannot be had or a transport that cannot
+/// send. Requests the bucket answered before that have taken effect: an upload it accepted is
+/// stored.
+///
+/// A batch goes to the transport [`RUN`] requests at a time. When the provider says that the
+/// service did not accept who was asking, as with an access token that has expired, the bucket
+/// has the provider renew its sign-in and sends that request again, once. An error of the kind
+/// [`ErrorKind::SignInNeeded`] on one request means that did not help.
+///
+/// The bucket never overwrites: an upload says to store the bytes only if no object has that
+/// name.
+///
+/// When its address has a root, every name a caller gives or is given is a name under that root,
+/// and nothing outside the root is read, added or listed. So the same caller works at the top of
+/// a bucket or in a corner of it without knowing which.
+pub struct Bucket<P, X> {
+    address: BucketAddress,
+    provider: P,
+    transport: X,
+}
+
+impl<P: Provider, X: Transport> Bucket<P, X> {
+    /// The bucket at `address`, in the service that `provider` speaks to.
+    ///
+    /// # Errors
+    ///
+    /// When the scheme of `address` is not the scheme of `provider`, as with a `gs://` address
+    /// and the provider of another service.
+    pub fn new(address: BucketAddress, provider: P, transport: X) -> Result<Self> {
+        if address.scheme != provider.scheme() {
+            return Err(error!(
+                Failed,
+                "{address} is not an address of the storage service this bucket was given, whose \
+                 addresses start with `{}://`",
+                provider.scheme()
+            ));
+        }
+        Ok(Self {
+            address,
+            provider,
+            transport,
+        })
+    }
+
+    /// Where the bucket is, and the root it works under.
+    pub fn address(&self) -> &BucketAddress {
+        &self.address
+    }
+
+    /// Whether the bucket has each of `names`. One outcome per name, in order.
+    ///
+    /// # Errors
+    ///
+    /// When the batch could not be sent, as the type describes.
+    pub fn exists(&self, names: &[ObjectName]) -> Result<Vec<Result<bool>>> {
+        let operations: Vec<Operation> = names
+            .iter()
+            .map(|name| Operation::Exists {
+                name: self.full_name(name),
+            })
+            .collect();
+        Ok(self
+            .exchange(&operations)?
+            .into_iter()
+            .map(|answer| self.provider.exists(answer?))
+            .collect())
+    }
+
+    /// Copies each object into its file. One outcome per request, in order.
+    ///
+    /// The bytes are not checked against anything: a caller that knows what they should be checks
+    /// them before it relies on the file. The file of a download that failed is removed.
+    ///
+    /// # Errors
+    ///
+    /// When the batch could not be sent, as the type describes. Every file of the batch is
+    /// removed then, those already downloaded among them.
+    pub fn download(&self, requests: &[Download]) -> Result<Vec<Result<()>>> {
+        let operations: Vec<Operation> = requests
+            .iter()
+            .map(|request| Operation::Download {
+                name: self.full_name(&request.name),
+                into: request.into.clone(),
+            })
+            .collect();
+        // What a failed download leaves in its file is an error page or part of the object, and
+        // the file may be missing.
+        let remove = |request: &Download| {
+            let _ = fs::remove_file(&request.into);
+        };
+        let answers = self
+            .exchange(&operations)
+            .inspect_err(|_| requests.iter().for_each(remove))?;
+        Ok(requests
+            .iter()
+            .zip(answers)
+            .map(|(request, answer)| {
+                answer
+                    .and_then(|status| self.provider.downloaded(status))
+                    .inspect_err(|_| remove(request))
+            })
+            .collect())
+    }
+
+    /// Adds each source file to the bucket as its object. One outcome per request, in order.
+    ///
+    /// # Errors
+    ///
+    /// When the batch could not be sent, as the type describes.
+    pub fn upload(&self, requests: &[Upload]) -> Result<Vec<Result<Uploaded>>> {
+        let operations: Vec<Operation> = requests
+            .iter()
+            .map(|request| Operation::Upload {
+                name: self.full_name(&request.name),
+                from: request.source.clone(),
+                crc32c: request.crc32c,
+            })
+            .collect();
+        Ok(self
+            .exchange(&operations)?
+            .into_iter()
+            .map(|answer| self.provider.uploaded(answer?))
+            .collect())
+    }
+
+    /// One page of each listing asked for, all asked at once. One outcome per request, in order.
+    ///
+    /// To list everything under a prefix, ask for its first page, then for the page after each
+    /// page that has a [`Page::next`].
+    ///
+    /// # Errors
+    ///
+    /// When the batch could not be sent, as the type describes, or when what the bucket answered
+    /// one of the requests with could not be read as a page.
+    pub fn list_pages(&self, requests: &[PageRequest]) -> Result<Vec<Result<Page>>> {
+        in_temp_dir(|dir| {
+            let files: Vec<PathBuf> = (0..requests.len())
+                .map(|place| dir.join(format!("{place}.page")))
+                .collect();
+            let operations: Vec<Operation> = requests
+                .iter()
+                .zip(&files)
+                .map(|(request, file)| Operation::List {
+                    prefix: self.address.full_name(&request.prefix),
+                    after: request.after.clone(),
+                    into: file.clone(),
+                })
+                .collect();
+            let answers = self.exchange(&operations)?;
+            requests
+                .iter()
+                .zip(&files)
+                .zip(answers)
+                .map(|((request, file), answer)| self.read_page(request, file, answer))
+                .collect()
+        })
+    }
+
+    /// The page that `file` holds, which the bucket sent for `request` when `answer` is a status
+    /// the provider takes as success. The inner `Err` is a request the bucket did not answer with
+    /// a page, and the outer `Err` is a page that could not be read.
+    fn read_page(
+        &self,
+        request: &PageRequest,
+        file: &Path,
+        answer: Result<u16>,
+    ) -> Result<Result<Page>> {
+        if let Err(error) = answer.and_then(|status| self.provider.listed(status)) {
+            return Ok(Err(error));
+        }
+        let unread = || {
+            Error::new(
+                ErrorKind::Failed,
+                format!("reading the bucket's list of {}", request.prefix),
+            )
+        };
+        let body = fs::read_to_string(file).map_err(|error| unread().with_source(error))?;
+        let page = self
+            .provider
+            .page(&body)
+            .map_err(|error| unread().with_source(error))?;
+        Ok(Ok(self.under_root(page)))
+    }
+
+    /// The whole name in the bucket of the object called `name` under the root.
+    fn full_name(&self, name: &ObjectName) -> String {
+        self.address.full_name(name.as_str())
+    }
+
+    /// `page` with the name of each object as it is under the root. An object that is not under
+    /// the root is left out.
+    fn under_root(&self, page: Page) -> Page {
+        let objects = page
+            .objects
+            .into_iter()
+            .filter_map(|listed| {
+                Some(Listed {
+                    name: self.address.name_under(&listed.name)?.to_owned(),
+                    size: listed.size,
+                })
+            })
+            .collect();
+        Page {
+            objects,
+            next: page.next,
+        }
+    }
+
+    /// The status that answered each of `operations`, in order, sent in runs of [`RUN`].
+    ///
+    /// A sign-in that cannot be had, or a transport that cannot send, stops everything: the runs
+    /// after it are never sent.
+    fn exchange(&self, operations: &[Operation]) -> Result<Vec<Result<u16>>> {
+        let mut all = Vec::with_capacity(operations.len());
+        for run in operations.chunks(RUN) {
+            all.extend(self.run(run)?);
+        }
+        Ok(all)
+    }
+
+    /// The status that answered each operation of one run.
+    ///
+    /// An operation whose answer the provider calls unauthorized is sent again once, in a run of
+    /// its own, after the provider has renewed its sign-in. One that is unauthorized even then
+    /// gets an error of the kind [`ErrorKind::SignInNeeded`] in place of its status.
+    fn run(&self, operations: &[Operation]) -> Result<Vec<Result<u16>>> {
+        let unauthorized = |answer: &Result<u16>| matches!(answer, Ok(status) if self.provider.unauthorized(*status));
+        let mut answers = self.once(operations)?;
+        let refused: Vec<usize> = answers
+            .iter()
+            .enumerate()
+            .filter(|(_, answer)| unauthorized(answer))
+            .map(|(place, _)| place)
+            .collect();
+        if !refused.is_empty() {
+            self.provider.renew()?;
+            let again: Vec<Operation> = refused
+                .iter()
+                .filter_map(|place| operations.get(*place).cloned())
+                .collect();
+            let retried = self.once(&again)?;
+            for (place, answer) in refused.into_iter().zip(retried) {
+                if let Some(slot) = answers.get_mut(place) {
+                    *slot = answer;
+                }
+            }
+        }
+        for answer in &mut answers {
+            if unauthorized(answer) {
+                *answer = Err(error!(
+                    SignInNeeded,
+                    "the bucket did not accept the sign-in, even after renewing it"
+                ));
+            }
+        }
+        Ok(answers)
+    }
+
+    /// Has the provider write the requests for `operations` and the transport send them, and
+    /// gives exactly one answer for each, whatever the transport gave.
+    fn once(&self, operations: &[Operation]) -> Result<Vec<Result<u16>>> {
+        let requests = self.provider.requests(&self.address.bucket, operations)?;
+        if requests.len() != operations.len() {
+            return Err(error!(
+                Failed,
+                "the provider wrote {} requests for {} operations",
+                requests.len(),
+                operations.len()
+            ));
+        }
+        let mut answers = self.transport.send(&requests)?;
+        answers.truncate(requests.len());
+        answers.resize_with(requests.len(), || {
+            Err(error!(
+                Failed,
+                "the transport gave no answer for this request"
+            ))
+        });
+        Ok(answers)
+    }
+}
+
+/// Runs `work` with a new directory in the temp directory of the system, which is removed
+/// afterwards, whatever `work` gives. The pages of a listing are written there.
+fn in_temp_dir<R>(work: impl FnOnce(&Path) -> Result<R>) -> Result<R> {
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let count = COUNT.fetch_add(1, Ordering::Relaxed);
+    // The process id keeps the name apart from the directories of other processes, and the count
+    // from those of the other listings of this one.
+    let dir = env::temp_dir().join(format!(".chonkstore-list.{}-{count}", process::id()));
+    fs::create_dir(&dir).map_err(|e| error!(Failed, source = e, "creating {}", dir.display()))?;
+    let outcome = work(&dir);
+    let _ = fs::remove_dir_all(&dir);
+    outcome
+}
+
+#[cfg(test)]
+mod test;
