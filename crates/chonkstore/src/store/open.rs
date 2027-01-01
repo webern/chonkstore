@@ -1,6 +1,6 @@
 //! Choosing the store a program uses, and opening it.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -8,7 +8,7 @@ use chonkstore_storage::BucketAddress;
 
 use super::Store;
 use super::opener::Openers;
-use super::settings::Settings;
+use super::settings::{ProviderSettings, Settings};
 use crate::error::{Error, ErrorKind, Result, error};
 use crate::model::Locations;
 
@@ -73,9 +73,43 @@ impl StoreAddress {
     /// mistyped address or a directory that does not exist. Without `env` it fails as
     /// [`Settings::load`] does.
     pub fn choose(env: Option<OsString>, repo: &Path, locations: &Locations) -> Result<Self> {
+        Self::choose_with_settings(env, repo, locations).map(|(address, _)| address)
+    }
+
+    /// The store that [`StoreAddress::choose`] gives, with the settings for whatever opens it.
+    ///
+    /// A store the settings file names has the settings the file gives. A bucket that `env` names
+    /// has them too when the file names a bucket of the same scheme, so that a trial in another
+    /// bucket of a service, or under another root, is reached the way the store of the repository
+    /// is. Any other store that `env` names is opened with empty settings, and the settings file
+    /// need not be there or be readable.
+    ///
+    /// # Errors
+    ///
+    /// Fails as [`StoreAddress::choose`] does.
+    pub(super) fn choose_with_settings(
+        env: Option<OsString>,
+        repo: &Path,
+        locations: &Locations,
+    ) -> Result<(Self, ProviderSettings)> {
         let Some(value) = env.filter(|value| !value.is_empty()) else {
-            return Ok(Self::Bucket(Settings::load(repo, locations)?.store));
+            let settings = Settings::load(repo, locations)?;
+            return Ok((Self::Bucket(settings.store), settings.provider));
         };
+        let address = Self::named_by_env(&value, locations)?;
+        let provider = match &address {
+            Self::Directory(_) => None,
+            Self::Bucket(bucket) => Settings::load(repo, locations)
+                .ok()
+                .filter(|settings| settings.store.scheme == bucket.scheme)
+                .map(|settings| settings.provider),
+        };
+        Ok((address, provider.unwrap_or_default()))
+    }
+
+    /// The store that `value` names, which is what the environment variable of the names of
+    /// `locations` is set to.
+    fn named_by_env(value: &OsStr, locations: &Locations) -> Result<Self> {
         let variable = locations.names().store_env();
         let unset = format!(
             "It names a directory, or the address of a bucket such as gs://<bucket>/<root>, to \

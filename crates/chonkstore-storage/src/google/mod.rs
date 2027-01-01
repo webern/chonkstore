@@ -5,24 +5,25 @@
 //! CLI. `SignIn`, which the cargo feature `https` adds, is the one that signs a person in to Google
 //! from an app.
 
+mod bucket_name;
 mod gcloud;
 #[cfg(feature = "https")]
 mod sign_in;
 mod xml;
 
+pub use self::bucket_name::BucketName;
 pub use self::gcloud::Gcloud;
 #[cfg(feature = "https")]
 pub use self::sign_in::{ClientId, Keep, SignIn, SignInRequest};
 use self::xml::{list_url, object_url, parse_page};
-use crate::address::Scheme;
+use crate::address::{BucketLocation, Scheme};
 use crate::error::{Error, ErrorKind, Result, error};
-use crate::name::BucketName;
 use crate::provider::{Operation, Page, Provider, Uploaded};
 use crate::token::{TokenSource, Tokens};
 use crate::transport::{Action, Header, Request};
 
 /// Google Cloud Storage, reached with access tokens from `T`. Its addresses are
-/// `gs://<bucket>`.
+/// `gs://<bucket>`, where the bucket is a [`BucketName`].
 ///
 /// It keeps the token its source gives and reuses it until five minutes before the token
 /// expires. The requests of one run all carry the same token. When Cloud Storage answers 401, as
@@ -46,8 +47,14 @@ impl<T: TokenSource> GoogleCloudStorage<T> {
 }
 
 impl<T: TokenSource> Provider for GoogleCloudStorage<T> {
+    type Place = BucketName;
+
     fn scheme(&self) -> Scheme {
         Scheme::GS
+    }
+
+    fn place(&self, location: &BucketLocation) -> Result<BucketName> {
+        BucketName::new(location.as_str()).map_err(|e| Error::new(ErrorKind::Failed, e.to_string()))
     }
 
     fn requests(&self, bucket: &BucketName, operations: &[Operation]) -> Result<Vec<Request>> {

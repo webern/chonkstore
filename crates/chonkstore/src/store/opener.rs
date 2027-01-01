@@ -19,7 +19,7 @@ use super::Store;
 use super::bucket::{Advice, BucketStore};
 use super::local::LocalStore;
 use super::open::StoreAddress;
-use super::settings::Settings;
+use super::settings::{ProviderSettings, Settings};
 use crate::error::{InContext, Result, error};
 use crate::model::Locations;
 
@@ -32,42 +32,62 @@ use crate::model::Locations;
 /// A program gives its openers to an [`Openers`], which reads the scheme of an address and calls
 /// the opener of that scheme.
 ///
+/// The settings file of a repository can say more than the address, in a table named for the
+/// scheme. An opener is handed that table as [`ProviderSettings`] and takes from it the keys it
+/// knows. The keys are the opener's to name and to document. They are never secrets, because the
+/// file is committed.
+///
 /// # Examples
 ///
 /// A made-up service whose addresses start with `fake://`, which keeps each bucket in a
-/// directory. The settings of a repository name such a bucket, and it opens as any other does:
+/// directory that the settings name. The settings of a repository name such a bucket, and it
+/// opens as any other does:
 ///
 /// ```
 /// use std::path::PathBuf;
 ///
 /// use chonkstore::{
-///     BucketAddress, LocalStore, Opener, Openers, Result, Scheme, Settings, Store, StoreAddress,
+///     BucketAddress, Error, ErrorKind, LocalStore, Opener, Openers, ProviderSettings, Result,
+///     Scheme, Settings, Store,
 /// };
 ///
 /// const FAKE: Scheme = Scheme::from_static("fake").expect("`fake` is a scheme");
 ///
-/// /// Keeps the bucket `<name>` in the directory `<dir>/<name>`.
-/// struct Fake {
-///     dir: PathBuf,
-/// }
+/// /// Keeps the bucket `<name>` in the directory `<dir>/<name>`, where `dir` is a setting.
+/// struct Fake;
 ///
 /// impl Opener for Fake {
 ///     fn scheme(&self) -> Scheme {
 ///         FAKE
 ///     }
 ///
-///     fn open(&self, address: BucketAddress) -> Result<Box<dyn Store>> {
-///         Ok(Box::new(LocalStore::new(self.dir.join(address.bucket.as_str()))))
+///     fn open(
+///         &self,
+///         address: BucketAddress,
+///         settings: &mut ProviderSettings,
+///     ) -> Result<Box<dyn Store>> {
+///         let dir = settings
+///             .take("dir")
+///             .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "`[fake]` has no `dir`"))?;
+///         let dir = PathBuf::from(dir).join(address.location.as_str());
+///         Ok(Box::new(LocalStore::new(dir)))
 ///     }
 /// }
 ///
 /// let dir = tempfile::tempdir()?;
 /// std::fs::create_dir(dir.path().join("example-bucket"))?;
-/// let openers = Openers::default().with(Fake { dir: dir.path().to_owned() });
+/// let openers = Openers::default().with(Fake);
 ///
-/// let settings = Settings::parse("store = \"fake://example-bucket\"\n")?;
-/// let store = openers.open_address(StoreAddress::Bucket(settings.store))?;
+/// let text = format!(
+///     "store = \"fake://example-bucket\"\n[fake]\ndir = '{}'\n",
+///     dir.path().display()
+/// );
+/// let store = openers.open_settings(Settings::parse(&text)?)?;
 /// assert!(store.identity().ends_with("example-bucket"));
+///
+/// // A key the opener does not take is refused, and not passed over.
+/// let unread = openers.open_settings(Settings::parse(&format!("{text}dri = 'x'\n"))?);
+/// assert!(unread.is_err());
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub trait Opener {
@@ -77,20 +97,34 @@ pub trait Opener {
 
     /// Builds the store for the bucket at `address`, and the root in it when the address has one.
     ///
+    /// `settings` are what the settings file says for the scheme of this opener, and are empty
+    /// when it says nothing. The opener takes every key it knows with
+    /// [`ProviderSettings::take`], whether or not it needs the key this time. An [`Openers`]
+    /// refuses to open the store when a key is left, so an opener with no settings leaves
+    /// `settings` alone.
+    ///
     /// Nothing should be asked of the bucket here, so that a program can open its store without a
     /// network or a sign-in. A bucket that cannot be reached is the error of the first operation.
     ///
     /// # Errors
     ///
     /// When the store cannot be built, as when the scheme of `address` is not the scheme of this
-    /// opener.
-    fn open(&self, address: BucketAddress) -> Result<Box<dyn Store>>;
+    /// opener, when what follows the scheme is not a place its storage service can have, or when
+    /// a setting it needs is missing or cannot be used.
+    fn open(
+        &self,
+        address: BucketAddress,
+        settings: &mut ProviderSettings,
+    ) -> Result<Box<dyn Store>>;
 }
 
 /// Opens a `gs://` bucket the way the `chonkstore` command reaches it: as Google Cloud Storage,
 /// signed in to by the Google Cloud CLI, with every request sent by the `curl` program.
 ///
 /// A person the bucket turns away is told what to do with `gcloud`, which is [`Advice::gcloud`].
+///
+/// It does not have settings and does not take any, so a `[gs]` table with a key in it is
+/// refused when the store is opened.
 ///
 /// A program that reaches Google Cloud Storage another way, with its own sign-in or without
 /// running programs, writes an [`Opener`] of its own for [`Scheme::GS`] and gives it to its
@@ -103,7 +137,11 @@ impl Opener for GcloudOpener {
         Scheme::GS
     }
 
-    fn open(&self, address: BucketAddress) -> Result<Box<dyn Store>> {
+    fn open(
+        &self,
+        address: BucketAddress,
+        _settings: &mut ProviderSettings,
+    ) -> Result<Box<dyn Store>> {
         let bucket = Bucket::new(address, GoogleCloudStorage::new(Gcloud), Curl)
             .map_err(|e| error!(InvalidInput, source = e, "opening the store"))?;
         Ok(Box::new(
@@ -180,7 +218,7 @@ impl Openers {
     }
 
     /// Opens the store at `address`. A directory is a [`LocalStore`], and a bucket is whatever
-    /// the opener for the scheme of its address builds.
+    /// the opener for the scheme of its address builds, which is not handed any settings.
     ///
     /// # Errors
     ///
@@ -193,23 +231,60 @@ impl Openers {
     pub fn open_address(&self, address: StoreAddress) -> Result<Box<dyn Store>> {
         match address {
             StoreAddress::Directory(dir) => Ok(Box::new(LocalStore::new(dir))),
-            StoreAddress::Bucket(address) => self.opener(&address.scheme)?.open(address),
+            StoreAddress::Bucket(address) => self.open_bucket(address, ProviderSettings::none()),
         }
+    }
+
+    /// Opens the store that `settings` name: the bucket at their address, built by the opener for
+    /// its scheme, which is handed the settings the file has for it.
+    ///
+    /// # Errors
+    ///
+    /// Fails as [`Openers::open_address`] does, and with
+    /// [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) if the opener left a key of
+    /// the settings untaken, which is a key that nothing reads.
+    pub fn open_settings(&self, settings: Settings) -> Result<Box<dyn Store>> {
+        self.open_bucket(settings.store, settings.provider)
+    }
+
+    /// Opens the bucket at `address` with the opener for its scheme, which is handed `settings`,
+    /// and refuses a key of them that the opener did not take.
+    fn open_bucket(
+        &self,
+        address: BucketAddress,
+        mut settings: ProviderSettings,
+    ) -> Result<Box<dyn Store>> {
+        let scheme = address.scheme.clone();
+        let store = self.opener(&scheme)?.open(address, &mut settings)?;
+        if let Some(key) = settings.keys().next() {
+            return Err(error!(
+                InvalidInput,
+                "unknown key `{key}` in `[{scheme}]`; what opens a `{scheme}://` store does not \
+                 read it"
+            ));
+        }
+        Ok(store)
     }
 
     /// Opens the store a program uses in the repository at `repo`, as [`Openers::open`] does, with
     /// the value of the environment variable given as `env` and not read from the environment:
     /// what `env` names when it is set and not empty, and otherwise the bucket in the settings
-    /// file of the repository. It is [`StoreAddress::choose`], then [`Openers::open_address`].
+    /// file of the repository. It is [`StoreAddress::choose`], then [`Openers::open_address`],
+    /// but for the settings.
+    ///
+    /// The opener is handed the settings that the settings file has for it. That is so for a
+    /// bucket that `env` names too, when the file names a bucket of the same scheme, so that a
+    /// trial under another root is reached the way the store of the repository is.
     ///
     /// A program that takes the store to use from somewhere other than its environment, such as
     /// an argument, gives it here.
     ///
     /// # Errors
     ///
-    /// Fails as [`StoreAddress::choose`] and [`Openers::open_address`] do. When no opener of the
-    /// set takes the scheme of the address, the error also says whether the environment variable
-    /// or the settings file named it, and names the variable as the names of `locations` do.
+    /// Fails as [`StoreAddress::choose`] and [`Openers::open_settings`] do. When a bucket cannot
+    /// be opened, as when no opener of the set takes the scheme of its address, the error also
+    /// says whether the environment variable or the settings file named it, and names the
+    /// variable as the names of `locations` do.
     pub fn open_chosen(
         &self,
         env: Option<OsString>,
@@ -220,12 +295,15 @@ impl Openers {
             Some(_) => locations.names().store_env().to_owned(),
             None => Settings::path(locations),
         };
-        let address = StoreAddress::choose(env, repo, locations)?;
-        if let StoreAddress::Bucket(bucket) = &address {
-            self.opener(&bucket.scheme)
-                .in_context(|| format!("{named_by} names the store {bucket}"))?;
+        let (address, settings) = StoreAddress::choose_with_settings(env, repo, locations)?;
+        match address {
+            StoreAddress::Bucket(bucket) => {
+                let shown = bucket.to_string();
+                self.open_bucket(bucket, settings)
+                    .in_context(|| format!("{named_by} names the store {shown}"))
+            }
+            directory @ StoreAddress::Directory(_) => self.open_address(directory),
         }
-        self.open_address(address)
     }
 
     /// The opener of the set for addresses of `scheme`.
@@ -268,10 +346,12 @@ mod test {
     use super::{Opener, Openers};
     use crate::ErrorKind;
     use crate::model::Locations;
-    use crate::store::{LocalStore, Settings, Store, StoreAddress};
+    use crate::store::{LocalStore, ProviderSettings, Settings, Store, StoreAddress};
 
-    /// The opener of a made-up storage service, which keeps the bucket `<name>` in the directory
-    /// `<dir>/<name>`. It does not use any of the code that reaches Google Cloud Storage.
+    /// The opener of a made-up storage service, which keeps the bucket at `<location>` in the
+    /// directory `<dir>/<location>`, or in `<dir>/<shelf>/<location>` when its settings have a
+    /// `shelf`. It does not use any of the code that reaches Google Cloud Storage, and its
+    /// locations are not held to the rules of any service.
     struct Fake {
         scheme: Scheme,
         dir: PathBuf,
@@ -291,8 +371,13 @@ mod test {
             self.scheme.clone()
         }
 
-        fn open(&self, address: BucketAddress) -> crate::Result<Box<dyn Store>> {
-            let dir = self.dir.join(address.bucket.as_str());
+        fn open(
+            &self,
+            address: BucketAddress,
+            settings: &mut ProviderSettings,
+        ) -> crate::Result<Box<dyn Store>> {
+            let on_shelf = settings.take("shelf").unwrap_or_default();
+            let dir = self.dir.join(on_shelf).join(address.location.as_str());
             fs::create_dir_all(&dir).map_err(|e| {
                 crate::Error::new(ErrorKind::Unavailable, "making the bucket").with_source(e)
             })?;
@@ -302,13 +387,109 @@ mod test {
 
     /// A repository in `dir` whose settings name `store`.
     fn repo_with_settings(dir: &Path, store: &str) -> Result<Locations> {
+        repo_with_settings_file(dir, &format!("store = \"{store}\"\n"))
+    }
+
+    /// A repository in `dir` whose settings file holds `text`.
+    fn repo_with_settings_file(dir: &Path, text: &str) -> Result<Locations> {
         let locations = Locations::default();
         fs::create_dir_all(dir.join(locations.lock_dir()))?;
-        fs::write(
-            dir.join(Settings::path(&locations)),
-            format!("store = \"{store}\"\n"),
-        )?;
+        fs::write(dir.join(Settings::path(&locations)), text)?;
         Ok(locations)
+    }
+
+    /// The message of the error that opening the store of the repository at `repo` gives, with
+    /// `env` as the value of the environment variable.
+    fn refusal(
+        openers: &Openers,
+        env: Option<&str>,
+        repo: &Path,
+        locations: &Locations,
+    ) -> Result<String> {
+        let error = openers
+            .open_chosen(env.map(Into::into), repo, locations)
+            .err()
+            .context("a store was opened")?;
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+        Ok(error.to_string())
+    }
+
+    /// An address is not held to the rules Google Cloud Storage has for the name of a bucket,
+    /// and what the settings file says for the scheme reaches the opener of that scheme.
+    #[test]
+    fn the_settings_of_a_scheme_reach_its_opener() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let text = "store = \"fake://nas.local:22/chonks\"\n[fake]\nshelf = \"upper\"\n";
+        let locations = repo_with_settings_file(dir.path(), text)?;
+        let buckets = dir.path().join("buckets");
+        let openers = Openers::default().with(Fake::new("fake", &buckets)?);
+        let identity = |env: Option<&str>| -> Result<String> {
+            let store = openers.open_chosen(env.map(Into::into), dir.path(), &locations)?;
+            Ok(store.identity())
+        };
+        let under_upper = |dir: &str| -> Result<String> {
+            let dir = buckets.join("upper").join(dir).canonicalize()?;
+            Ok(dir.display().to_string())
+        };
+        assert_eq!(identity(None)?, under_upper("nas.local:22")?);
+        // A trial in another place of the same service is reached the same way.
+        assert_eq!(
+            identity(Some("fake://Other_Place/tmp"))?,
+            under_upper("Other_Place")?
+        );
+        // The settings are for `fake://`, so a store of another scheme is not handed them.
+        assert_eq!(
+            identity(Some("gs://example-bucket"))?,
+            "gs://example-bucket"
+        );
+        Ok(())
+    }
+
+    /// A key in the table of a scheme that the opener does not take does not change anything, so
+    /// the store is not opened. The opener of `gs://` does not take any key.
+    #[test]
+    fn a_setting_that_no_opener_reads_is_refused() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let openers = Openers::default().with(Fake::new("fake", dir.path())?);
+        let text = "store = \"fake://nas.local:22\"\n[fake]\nshelf = \"upper\"\nshlef = \"x\"\n";
+        let locations = repo_with_settings_file(dir.path(), text)?;
+        assert_eq!(
+            refusal(&openers, None, dir.path(), &locations)?,
+            "invalid input: chonkstore/store.toml names the store fake://nas.local:22: unknown \
+             key `shlef` in `[fake]`; what opens a `fake://` store does not read it"
+        );
+        let text = "store = \"gs://example-bucket\"\n[gs]\nregion = \"x\"\n";
+        let locations = repo_with_settings_file(dir.path(), text)?;
+        assert_eq!(
+            refusal(&openers, None, dir.path(), &locations)?,
+            "invalid input: chonkstore/store.toml names the store gs://example-bucket: unknown \
+             key `region` in `[gs]`; what opens a `gs://` store does not read it"
+        );
+        let empty = "store = \"gs://example-bucket\"\n[gs]\n";
+        let locations = repo_with_settings_file(dir.path(), empty)?;
+        let store = openers.open_chosen(None, dir.path(), &locations)?;
+        assert_eq!(store.identity(), "gs://example-bucket");
+        Ok(())
+    }
+
+    /// The names Google Cloud Storage gives buckets are the rules of its own addresses, and are
+    /// checked when a `gs://` store is opened.
+    #[test]
+    fn a_gs_address_must_name_a_bucket_of_google_cloud_storage() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let locations = repo_with_settings(dir.path(), "gs://a")?;
+        let error = Openers::default()
+            .open_chosen(None, dir.path(), &locations)
+            .err()
+            .context("a store was opened")?;
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+        assert_eq!(
+            error.to_string(),
+            "invalid input: chonkstore/store.toml names the store gs://a: opening the store"
+        );
+        let cause = std::error::Error::source(&error).context("the error has no source")?;
+        assert_eq!(cause.to_string(), "\"a\" is not a bucket name");
+        Ok(())
     }
 
     /// A storage service this crate has never heard of is reached by adding its opener.
@@ -333,14 +514,7 @@ mod test {
         let dir = tempfile::tempdir()?;
         let locations = repo_with_settings(dir.path(), "s4://example-bucket")?;
         let openers = Openers::default().with(Fake::new("fake", dir.path())?);
-        let message = |env: Option<&str>| -> Result<String> {
-            let error = openers
-                .open_chosen(env.map(Into::into), dir.path(), &locations)
-                .err()
-                .context("a store was opened")?;
-            assert_eq!(error.kind(), ErrorKind::InvalidInput);
-            Ok(error.to_string())
-        };
+        let message = |env: Option<&str>| refusal(&openers, env, dir.path(), &locations);
         assert_eq!(
             message(None)?,
             "invalid input: chonkstore/store.toml names the store s4://example-bucket: `s4://` \

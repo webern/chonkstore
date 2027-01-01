@@ -25,6 +25,22 @@ opens `gs://`, which is Google Cloud Storage, and this document is about such a 
 built on the library can
 [add another service](../crates/chonkstore-storage/README.md#having-chonkstore-use-it).
 
+What follows `://` is for that service to read. For `gs://` it is the name of the bucket, and
+another service reads whatever says where its bucket is, such as a host and a port.
+
+A service that has to be told more than the address, the endpoint of its server say, takes it from
+a table of `store.toml` that is named for the start of the address:
+
+```toml
+store = "s3://<bucket>"
+
+[s3]
+endpoint = "https://nas.example:9000"
+```
+
+Whatever opens the store says which keys its table has, and a key that nothing reads is an error.
+The table of `gs://` is empty. `store.toml` is committed, so a password, a key or a token does not go in it.
+
 ## Getting started on a machine
 
 1. Install the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) and sign in once with
@@ -80,6 +96,10 @@ gcloud storage buckets create gs://<bucket> --project=<project> \
 Inside the bucket, or under the root that `store.toml` names, `objects/sha256/<2 hex>/<sha256>` are
 the bytes of the files and `listings/sha256/<2 hex>/<sha256>` are the listings. Nobody is expected
 to browse it: `chonkstore ls` shows it by real path.
+
+The sha256 in the name of an object is that of all the bytes of its file, however a store comes to
+hold those bytes. A store that kept a large file as several pieces would still name it by the hash
+of the whole file, so the listings and the lock files would not change.
 
 `gcloud storage buckets describe gs://<bucket>` shows the settings, and
 `gcloud storage buckets get-iam-policy gs://<bucket>` who may use it.

@@ -8,6 +8,10 @@
 //! objects/sha256/58/5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03
 //! listings/sha256/87/87428fc522803d31065e7bce3cf03fe475096631e5e07bbd7a0fde60c4cf25c7
 //! ```
+//!
+//! The hash in a name is the sha256 of all the bytes of the file or listing, however a store
+//! comes to hold those bytes. A store that kept a large file as several pieces would still name
+//! it by the hash of the whole, so a listing or a lock file never says how a store holds a file.
 
 use std::fmt;
 

@@ -9,11 +9,11 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 
 use super::{Bucket, Download, PageRequest, RUN, Upload};
-use crate::address::{BucketAddress, Scheme};
+use crate::address::{BucketAddress, BucketLocation, Scheme};
 use crate::crc32c::Crc32c;
 use crate::error::{self, Error, ErrorKind};
 use crate::google::GoogleCloudStorage;
-use crate::name::{BucketName, ObjectName};
+use crate::name::ObjectName;
 use crate::provider::{Listed, Operation, Page, Provider, Uploaded};
 use crate::token::{Token, TokenSource};
 use crate::transport::{Action, Header, Request, Transport};
@@ -78,7 +78,7 @@ fn header<'a>(request: &'a Request, name: &str) -> Option<&'a str> {
 fn address() -> Result<BucketAddress> {
     Ok(BucketAddress {
         scheme: Scheme::GS,
-        bucket: BucketName::new("example-bucket")?,
+        location: BucketLocation::new("example-bucket")?,
         root: None,
     })
 }
@@ -532,28 +532,53 @@ fn a_bucket_refuses_an_address_of_another_scheme() -> Result<()> {
     Ok(())
 }
 
-/// The provider of a made-up service that is unlike Cloud Storage. A request carries a key in a
-/// header of its own, the service answers 419 to a key it no longer accepts, and it answers an
-/// upload with 201 when it stored the bytes and 409 when the object was there.
+/// The provider of a made-up service that is unlike Cloud Storage. It is reached at a host and a
+/// port, which its addresses give as `keyed://<host>:<port>`. A request carries a key in a header
+/// of its own, the service answers 419 to a key it no longer accepts, and it answers an upload
+/// with 201 when it stored the bytes and 409 when the object was there.
 #[derive(Default)]
 struct Keyed {
     /// How many times the key has been renewed. The key is `key-<renewals>`.
     renewals: Cell<u32>,
 }
 
+/// The scheme of the addresses of [`Keyed`].
+const KEYED: Scheme = Scheme::from_static("keyed").expect("`keyed` is a scheme");
+
+/// Where the service of [`Keyed`] listens.
+struct HostAndPort {
+    host: String,
+    port: u16,
+}
+
 impl Provider for Keyed {
+    type Place = HostAndPort;
+
     fn scheme(&self) -> Scheme {
-        Scheme::GS
+        KEYED
+    }
+
+    fn place(&self, location: &BucketLocation) -> error::Result<HostAndPort> {
+        let refused = || {
+            let message = format!("{location} is not `<host>:<port>`");
+            Error::new(ErrorKind::Failed, message)
+        };
+        let (host, port) = location.as_str().split_once(':').ok_or_else(refused)?;
+        Ok(HostAndPort {
+            host: host.to_owned(),
+            port: port.parse().map_err(|_| refused())?,
+        })
     }
 
     fn requests(
         &self,
-        bucket: &BucketName,
+        place: &HostAndPort,
         operations: &[Operation],
     ) -> error::Result<Vec<Request>> {
+        let HostAndPort { host, port } = place;
         let request = |operation: &Operation| match operation {
             Operation::Upload { name, from, .. } => Ok(Request {
-                url: format!("https://keyed.example/{bucket}/{name}"),
+                url: format!("https://{host}:{port}/{name}"),
                 headers: vec![Header {
                     name: "x-key",
                     value: format!("key-{}", self.renewals.get()),
@@ -607,6 +632,7 @@ impl Provider for Keyed {
 #[derive(Default)]
 struct KeyedService {
     keys: RefCell<Vec<String>>,
+    urls: RefCell<Vec<String>>,
 }
 
 impl Transport for KeyedService {
@@ -616,6 +642,7 @@ impl Transport for KeyedService {
             .map(|request| {
                 let key = header(request, "x-key").unwrap_or_default();
                 self.keys.borrow_mut().push(key.to_owned());
+                self.urls.borrow_mut().push(request.url.clone());
                 Ok(match (key, request.url.ends_with("/present")) {
                     ("key-0", _) => 419,
                     (_, true) => 409,
@@ -630,7 +657,8 @@ impl Transport for KeyedService {
 /// the proof was not accepted, and which statuses mean an upload was stored or was there already.
 #[test]
 fn a_provider_that_is_unlike_cloud_storage() -> Result<()> {
-    let bucket = Bucket::new(address()?, Keyed::default(), KeyedService::default())?;
+    let address = BucketAddress::parse("keyed://vault.example:8443/tmp").context("no `://`")??;
+    let bucket = Bucket::new(address, Keyed::default(), KeyedService::default())?;
     let upload = |name: &str| {
         Ok(Upload {
             name: ObjectName::new(name)?,
@@ -655,5 +683,36 @@ fn a_provider_that_is_unlike_cloud_storage() -> Result<()> {
         *bucket.transport.keys.borrow(),
         ["key-0", "key-0", "key-1", "key-1"]
     );
+    assert_eq!(
+        bucket.transport.urls.borrow().last().map(String::as_str),
+        Some("https://vault.example:8443/tmp/present")
+    );
+    Ok(())
+}
+
+/// What follows `://` in an address is checked by the provider, by the rules of its own service.
+/// So each of two services refuses what the other takes.
+#[test]
+fn each_provider_checks_the_location_of_its_addresses() -> Result<()> {
+    let refused = |text: &str| -> Result<String> {
+        let address = BucketAddress::parse(text).context("no `://`")??;
+        let built = if address.scheme == KEYED {
+            Bucket::new(address, Keyed::default(), Short).err()
+        } else {
+            Bucket::new(address, GoogleCloudStorage::new(Counter::default()), Short).err()
+        };
+        let error = built.context("the bucket was built")?;
+        assert_eq!(error.kind(), ErrorKind::Failed);
+        Ok(error.to_string())
+    };
+    assert_eq!(
+        refused("keyed://example-bucket")?,
+        "example-bucket is not `<host>:<port>`"
+    );
+    assert_eq!(
+        refused("gs://vault.example:8443")?,
+        "\"vault.example:8443\" is not a bucket name"
+    );
+    assert_eq!(refused("gs://a")?, "\"a\" is not a bucket name");
     Ok(())
 }

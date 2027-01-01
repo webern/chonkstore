@@ -11,10 +11,9 @@
 
 use std::path::PathBuf;
 
-use crate::address::Scheme;
+use crate::address::{BucketLocation, Scheme};
 use crate::crc32c::Crc32c;
 use crate::error::Result;
-use crate::name::BucketName;
 use crate::transport::Request;
 
 /// One thing a [`Bucket`](crate::Bucket) asks of a storage service, for which a [`Provider`]
@@ -116,7 +115,10 @@ pub struct Listed {
 /// The API of one storage service: how to ask it for each [`Operation`], and what its answers
 /// mean.
 ///
-/// A [`Bucket`](crate::Bucket) uses its provider like this, for each run of operations:
+/// When a [`Bucket`](crate::Bucket) is built it gives the location of its address to
+/// [`Provider::place`], which checks it by the rules of the service and gives back what the
+/// provider wants to keep of it. After that the bucket uses its provider like this, for each run
+/// of operations:
 ///
 /// 1. It asks [`Provider::requests`] for the requests, and has its transport send them.
 /// 2. It asks [`Provider::unauthorized`] about each status. If the provider says the service did
@@ -137,7 +139,24 @@ pub trait Provider {
     /// provider by the scheme of an address.
     fn scheme(&self) -> Scheme;
 
-    /// Writes the request that asks the service for each of `operations` in `bucket`: its URL,
+    /// Where a bucket of this service is, as the provider keeps it once it has checked it: the
+    /// name of the bucket for most services, and for another a host and a port, say.
+    /// [`Provider::place`] makes it and [`Provider::requests`] is given it.
+    type Place;
+
+    /// Checks `location`, the text of an address between `://` and the first slash, by the rules
+    /// of this service, and gives what the requests are written from. A
+    /// [`Bucket`](crate::Bucket) calls this once, when it is built.
+    ///
+    /// Nothing is asked of the service here.
+    ///
+    /// # Errors
+    ///
+    /// When `location` is not one the service can have, as with a name that is too short to be
+    /// the name of a bucket there. The message says what is wrong with it, for a person.
+    fn place(&self, location: &BucketLocation) -> Result<Self::Place>;
+
+    /// Writes the request that asks the service for each of `operations` at `place`: its URL,
     /// its headers and its method. It gives one request per operation, in the same order.
     ///
     /// Each request carries whatever proves who is asking. The requests of one call may all carry
@@ -147,7 +166,7 @@ pub trait Provider {
     ///
     /// When the requests cannot be authorized, as when nobody is signed in. The kind of the error
     /// tells the caller of the bucket what to do, and the bucket gives up the whole batch.
-    fn requests(&self, bucket: &BucketName, operations: &[Operation]) -> Result<Vec<Request>>;
+    fn requests(&self, place: &Self::Place, operations: &[Operation]) -> Result<Vec<Request>>;
 
     /// Whether `status` means that the service did not accept the proof of who was asking, and
     /// may accept a new one. An expired token is answered this way.
@@ -206,15 +225,21 @@ pub trait Provider {
     fn page(&self, body: &str) -> Result<Page>;
 }
 
-/// A boxed provider is one too, so that a caller can choose its provider when it runs, by the
-/// scheme of an address.
+/// A boxed provider is one too, so that a caller can choose when it runs among providers that
+/// keep the same [`Provider::Place`].
 impl<P: Provider + ?Sized> Provider for Box<P> {
+    type Place = P::Place;
+
     fn scheme(&self) -> Scheme {
         (**self).scheme()
     }
 
-    fn requests(&self, bucket: &BucketName, operations: &[Operation]) -> Result<Vec<Request>> {
-        (**self).requests(bucket, operations)
+    fn place(&self, location: &BucketLocation) -> Result<Self::Place> {
+        (**self).place(location)
+    }
+
+    fn requests(&self, place: &Self::Place, operations: &[Operation]) -> Result<Vec<Request>> {
+        (**self).requests(place, operations)
     }
 
     fn unauthorized(&self, status: u16) -> bool {

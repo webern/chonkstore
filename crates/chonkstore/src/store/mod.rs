@@ -11,8 +11,9 @@
 //! A program that takes the store from its settings and its environment calls [`open`], which
 //! chooses what reaches the bucket by the scheme of its address. Each scheme has an [`Opener`],
 //! and a program that reaches a storage service this crate does not know gives [`Openers`] an
-//! opener for it. A program can also build a [`BucketStore`] itself, from the provider and the
-//! transport it brings.
+//! opener for it. What the settings say beyond the address, in the table named for the scheme,
+//! is handed to the opener as [`ProviderSettings`]. A program can also build a [`BucketStore`]
+//! itself, from the provider and the transport it brings.
 
 mod bucket;
 mod local;
@@ -31,7 +32,7 @@ pub use chonkstore_storage::Uploaded;
 pub use local::LocalStore;
 pub use open::{StoreAddress, open, open_address};
 pub use opener::{GcloudOpener, Opener, Openers};
-pub use settings::{SETTINGS_FILE, Settings};
+pub use settings::{ProviderSettings, SETTINGS_FILE, Settings};
 pub(crate) use transfer::flush_all;
 pub use transfer::{Checked, Download, TransferError, Upload, place_all};
 

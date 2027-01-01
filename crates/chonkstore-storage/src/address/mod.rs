@@ -1,10 +1,10 @@
-//! Where a caller keeps its objects: which storage service, which bucket there, and the root it
-//! works under in that bucket.
+//! Where a caller keeps its objects: which storage service, where in that service, and the root it
+//! works under there.
 
 use std::borrow::Cow;
 use std::fmt;
 
-use crate::name::{BucketName, InvalidName};
+use crate::name::InvalidName;
 
 /// Which storage service an address is in, as the text before `://` says: `gs` in
 /// `gs://example-bucket`. It displays as that text.
@@ -97,6 +97,53 @@ impl fmt::Display for Scheme {
     }
 }
 
+/// Where in a storage service a bucket is, as the text of an address between `://` and the first
+/// slash says: `example-bucket` in `gs://example-bucket/tmp`. It displays as that text.
+///
+/// What this text means belongs to the service. For most it is the name of a bucket. For another
+/// it is a host and a port, as in `sftp://nas.local:22/chonks`, or a container and an account, as
+/// in `az://chonks@example`. So the only rules here are the ones an address needs to be read back
+/// from its text: a location is not empty, and does not hold a slash, white space or a control
+/// character.
+///
+/// Each [`Provider`](crate::Provider) checks a location by the rules of its own service, in
+/// [`Provider::place`](crate::Provider::place), when a [`Bucket`](crate::Bucket) is built.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct BucketLocation(String);
+
+impl BucketLocation {
+    /// Checks that `text` is a location, as the type describes one.
+    ///
+    /// # Errors
+    ///
+    /// When it is not.
+    pub fn new(text: &str) -> Result<Self, InvalidName> {
+        let fine = !text.is_empty()
+            && !text
+                .chars()
+                .any(|c| c == '/' || c.is_whitespace() || c.is_control());
+        if !fine {
+            return Err(InvalidName::new(format!(
+                "{text:?} does not say where a bucket is: what follows `://` must not be empty, \
+                 and must have no white space and no control character before its first slash"
+            )));
+        }
+        Ok(Self(text.to_owned()))
+    }
+
+    /// The location as text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for BucketLocation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 /// A prefix that everything a caller does in a bucket is kept under, such as `tmp/run-1`. It
 /// displays as that text.
 ///
@@ -140,28 +187,33 @@ impl fmt::Display for BucketRoot {
 }
 
 /// A bucket in a storage service, and the root in it when the caller works under one. It displays
-/// as `<scheme>://<bucket>` or `<scheme>://<bucket>/<root>`, such as
+/// as `<scheme>://<location>` or `<scheme>://<location>/<root>`, such as
 /// `gs://example-bucket/tmp/run-1`, which is also the text it is read from.
+///
+/// An address is read without knowing the service: the scheme is any scheme, and the location is
+/// any [`BucketLocation`]. Whether the location is one the service can have, such as a name that
+/// Google Cloud Storage gives a bucket, is for the provider of the service to say.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BucketAddress {
     /// Which storage service the bucket is in.
     pub scheme: Scheme,
-    /// The bucket.
-    pub bucket: BucketName,
+    /// Where in the service the bucket is, which for most services is its name.
+    pub location: BucketLocation,
     /// The root the caller works under, or `None` for the top of the bucket.
     pub root: Option<BucketRoot>,
 }
 
 impl BucketAddress {
-    /// Reads `<scheme>://<bucket>` or `<scheme>://<bucket>/<root>`. It gives `None` for text that
+    /// Reads `<scheme>://<location>` or `<scheme>://<location>/<root>`. It gives `None` for text that
     /// does not have `://` in it, such as the path of a directory, which is not the address of a
     /// bucket.
     ///
     /// # Errors
     ///
-    /// When the text before `://` is not a [`Scheme`], or what follows it is not the name of a
-    /// bucket, or not a root. A scheme that no provider takes is not an error here: whoever builds
-    /// the [`Bucket`](crate::Bucket) finds that out.
+    /// When the text before `://` is not a [`Scheme`], or what follows it is not a
+    /// [`BucketLocation`], or not a root. A scheme that no provider takes is not an error here,
+    /// and neither is a location its service cannot have: whoever builds the
+    /// [`Bucket`](crate::Bucket) finds those out.
     #[must_use]
     pub fn parse(text: &str) -> Option<Result<Self, InvalidName>> {
         let (scheme, rest) = text.split_once("://")?;
@@ -171,13 +223,13 @@ impl BucketAddress {
     /// Reads an address from the text before its `://` and the text after it.
     fn parse_parts(scheme: &str, rest: &str) -> Result<Self, InvalidName> {
         let scheme = Scheme::new(scheme)?;
-        let (bucket, root) = match rest.split_once('/') {
+        let (location, root) = match rest.split_once('/') {
             None => (rest, None),
-            Some((bucket, root)) => (bucket, Some(root)),
+            Some((location, root)) => (location, Some(root)),
         };
         Ok(Self {
             scheme,
-            bucket: BucketName::new(bucket)?,
+            location: BucketLocation::new(location)?,
             root: root.map(BucketRoot::new).transpose()?,
         })
     }
@@ -204,7 +256,7 @@ impl BucketAddress {
 
 impl fmt::Display for BucketAddress {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}://{}", self.scheme, self.bucket)?;
+        write!(f, "{}://{}", self.scheme, self.location)?;
         match &self.root {
             Some(root) => write!(f, "/{root}"),
             None => Ok(()),
@@ -214,8 +266,7 @@ impl fmt::Display for BucketAddress {
 
 #[cfg(test)]
 mod test {
-    use super::{BucketAddress, BucketRoot, Scheme};
-    use crate::name::BucketName;
+    use super::{BucketAddress, BucketLocation, BucketRoot, Scheme};
 
     #[test]
     fn roots() {
@@ -236,15 +287,15 @@ mod test {
     /// What is read as an address displays as the text it was read from.
     #[test]
     fn addresses() {
-        let bucket = BucketName::new("example-bucket").unwrap();
+        let location = BucketLocation::new("example-bucket").unwrap();
         let top = BucketAddress {
             scheme: Scheme::GS,
-            bucket: bucket.clone(),
+            location: location.clone(),
             root: None,
         };
         let under = BucketAddress {
             scheme: Scheme::GS,
-            bucket,
+            location,
             root: Some(BucketRoot::new("tmp/run-1").unwrap()),
         };
         for (text, address) in [
@@ -258,7 +309,8 @@ mod test {
         assert_eq!(BucketAddress::parse("some/dir"), None);
         for bad in [
             "gs://",
-            "gs://Example",
+            "gs:///tmp",
+            "gs://example bucket",
             "gs://example-bucket/",
             "gs://example-bucket/a/../b",
             "GS://example-bucket",
@@ -283,5 +335,28 @@ mod test {
         assert_eq!(address.to_string(), "made-up+v2://example-bucket/tmp");
         assert_eq!(Scheme::new("gs"), Ok(Scheme::GS));
         assert_eq!(Scheme::from_static("Gs"), None);
+    }
+
+    /// The parser does not know the rules of any service, so a location is read whether it is the
+    /// name of a bucket, a host and a port, or a container and an account.
+    #[test]
+    fn a_location_of_any_service_is_read() {
+        for (text, location, root) in [
+            (
+                "sftp://nas.local:22/srv/chonks",
+                "nas.local:22",
+                Some("srv/chonks"),
+            ),
+            ("az://chonks@example", "chonks@example", None),
+            ("gs://Not_A_Google_Name", "Not_A_Google_Name", None),
+        ] {
+            let address = BucketAddress::parse(text).and_then(Result::ok).unwrap();
+            assert_eq!(address.location.as_str(), location);
+            assert_eq!(
+                address.root.as_ref().map(ToString::to_string).as_deref(),
+                root
+            );
+            assert_eq!(address.to_string(), text);
+        }
     }
 }
