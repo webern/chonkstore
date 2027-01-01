@@ -31,6 +31,11 @@
 //! - [`LockFiles`] reads the lock files of the working tree or of a commit.
 //! - A [`Survey`] says what publishing a chonk would do.
 //!
+//! The work of the `chonkstore` command is a function for each of its commands, which takes a
+//! [`Workspace`] and returns a report that a caller reads or prints: [`ls`], [`status`],
+//! [`fetch`], [`publish`], [`drop_fetched`], [`check`] and [`backup`]. One that moves many files
+//! tells the caller how far it has got with a [`Progress`].
+//!
 //! # Examples
 //!
 //! Hashing two files, grouping them by a description, and writing the lock file that names their
@@ -64,6 +69,7 @@
 
 mod cache;
 mod cli;
+mod commands;
 mod error;
 mod model;
 mod repo;
@@ -82,6 +88,11 @@ pub use chonkstore_storage::{BucketAddress, Crc32c, Crc32cHasher};
 pub use cache::{ListingCache, Wanted};
 
 pub use cli::{Args, LogLevel};
+pub use commands::{
+    BackupReport, CheckReport, ChonkStatus, Copied, DropReport, FetchReport, LeftAlone, Listed,
+    ListedChonk, Progress, PublishReport, PublishedChonk, StatusReport, WouldUpload, backup, check,
+    copy_store, drop_fetched, fetch, ls, publish, status,
+};
 pub use error::{Error, ErrorKind, Location, Result};
 pub use model::{
     Checksum, ChonkName, ChonkPath, CutPattern, CutPoint, Cuts, DEFAULT_LOCK_DIR, DEFAULT_TREE_DIR,

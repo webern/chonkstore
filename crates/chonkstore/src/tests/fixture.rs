@@ -2,17 +2,19 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use chonkstore_storage::Crc32c;
 use tempfile::TempDir;
 
 use crate::cache::ListingCache;
+use crate::error::Traced;
 use crate::model::{
     ChonkName, ChonkPath, CutPattern, Cuts, FileEntry, Key, Kind, Locations, LockFile, Prefix,
     Sha256Hash,
 };
+use crate::repo::git;
 use crate::store::{LocalStore, Store, Upload};
 use crate::survey::Workspace;
 use crate::tree::ChonkTree;
@@ -26,6 +28,8 @@ pub(crate) struct Fixture {
     /// The top of the repository.
     pub(crate) repo: PathBuf,
     pub(crate) locations: Locations,
+    /// The directory of `store`.
+    pub(crate) store_dir: PathBuf,
     pub(crate) store: LocalStore,
     /// The listing cache of `store`.
     pub(crate) cache: ListingCache,
@@ -37,8 +41,10 @@ impl Fixture {
         let repo = dir.path().join("repo");
         let locations = Locations::default();
         fs::create_dir_all(repo.join(locations.lock_dir()))?;
-        let store = LocalStore::new(dir.path().join("store"));
+        let store_dir = dir.path().join("store");
+        let store = LocalStore::new(&store_dir);
         Ok(Self {
+            store_dir,
             cache: ListingCache::new(&dir.path().join("caches"), &store),
             store,
             locations,
@@ -149,6 +155,31 @@ impl Fixture {
         Ok(self.store.list(prefix)?.len())
     }
 
+    /// Another repository, with an empty lock directory, that shares the store and the listing
+    /// cache, as a second worktree or a second machine would.
+    pub(crate) fn another_repo(&self, name: &str) -> Result<PathBuf> {
+        let repo = self.dir.path().join(name);
+        fs::create_dir_all(repo.join(self.locations.lock_dir()))?;
+        Ok(repo)
+    }
+
+    /// A directory beside the repository and the store, which is not created, for a second store,
+    /// a backup or another set of caches.
+    pub(crate) fn beside(&self, name: &str) -> PathBuf {
+        self.dir.path().join(name)
+    }
+
+    /// The file at `path` in the chonk tree, as text.
+    pub(crate) fn read(&self, path: &str) -> Result<String> {
+        let file = self.tree().root().join(path);
+        fs::read_to_string(&file).with_context(|| format!("reading {}", file.display()))
+    }
+
+    /// Whether there is anything at `path` in the chonk tree.
+    pub(crate) fn exists(&self, path: &str) -> bool {
+        self.tree().root().join(path).exists()
+    }
+
     /// Writes `text` to the file at `path` in the chonk tree, which starts with the name of a
     /// chonk.
     pub(crate) fn write(&self, path: &str, text: &str) -> Result<()> {
@@ -158,4 +189,31 @@ impl Fixture {
         }
         Ok(fs::write(file, text)?)
     }
+}
+
+/// Runs git in `repo` for a test, which fails with what git said.
+pub(crate) fn run_git(repo: &Path, args: &[&str]) -> Result<()> {
+    git(repo, args)
+        .map(drop)
+        .map_err(|Traced { error, .. }| error)
+}
+
+/// Commits everything in `repo`, as a test user.
+pub(crate) fn commit_all(repo: &Path, message: &str) -> Result<()> {
+    run_git(repo, &["add", "-A"])?;
+    let user = ["-c", "user.name=test", "-c", "user.email=test@example.com"];
+    let commit = ["commit", "-q", "-m", message];
+    run_git(repo, &[&user[..], &commit[..]].concat())
+}
+
+/// An error and its causes as one line of text, for a test that looks for words in any of them.
+pub(crate) fn chain(error: &crate::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    text
 }
