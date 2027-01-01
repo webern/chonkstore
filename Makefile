@@ -50,7 +50,7 @@ TYPOS_STAMP := $(TOOL_STAMPS)/typos-cli@$(TYPOS_VERSION)
 
 .PHONY: help \
         build build-release \
-        test test-fast test-slow \
+        test test-fast test-release test-slow \
         check check-ast-grep check-clippy check-deny check-deslag check-doc check-fmt \
         check-library check-machete check-msrv check-publish check-toml check-typos \
         clean clean-build clean-tools \
@@ -62,8 +62,9 @@ TYPOS_STAMP := $(TOOL_STAMPS)/typos-cli@$(TYPOS_VERSION)
 help:
 	@echo "build          build the library and binary with the debug profile"
 	@echo "build-release  build with the release profile"
-	@echo "test           run every test: fast, then slow. CRATE=<name> runs one crate's"
+	@echo "test           run every test: fast, release, then slow. CRATE=<name> runs one crate's"
 	@echo "test-fast      run the tests to use after every edit, doctests included"
+	@echo "test-release   run the tests of the release scripts, in repositories made for them"
 	@echo "test-slow      run the tests marked #[ignore], which are the slow ones"
 	@echo "check          run every check that gates CI: fmt, toml, clippy, library, ast-grep,"
 	@echo "               deny, machete, doc, typos, deslag"
@@ -104,12 +105,20 @@ build-release: preflight
 # ---------------------------------------------------------------------------
 # test
 
-test: test-fast test-slow
+test: test-fast test-release test-slow
 
 # What to run after every edit. cargo skips a test marked `#[ignore]`, which is
 # how a slow test is marked; the /chonkstore-test-doctrine skill says when to mark one.
 test-fast: preflight
 	cargo test $(CARGO_FLAGS) --all-features $(TEST_SCOPE)
+
+# The scripts that decide what a release does are tested against small git
+# repositories that the test makes in a temporary directory, with crates.io and
+# GitHub stood in for by directories of files. About half a minute, and only
+# those scripts can break it, so `ci` leaves it out; CI runs it as a job of
+# its own.
+test-release: preflight
+	@$(SCRIPTS)/test-release.sh
 
 # Only the tests marked `#[ignore]`. Doctests are left out, since an ignored
 # doctest is one that is not meant to run.
@@ -160,7 +169,8 @@ check-msrv: preflight
 	@$(SCRIPTS)/check-msrv.sh
 
 # Builds each crate from its package, which catches a file the package left out
-# but the build needs. Too slow for `check`; the release workflow runs it.
+# but the build needs. Too slow for `check`; the release workflow runs it, on
+# the tree with the version of the release written into it.
 check-publish: preflight
 	cargo publish $(CARGO_FLAGS) --workspace --dry-run --all-features
 
