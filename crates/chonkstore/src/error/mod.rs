@@ -81,6 +81,17 @@ impl Error {
         }
     }
 
+    /// Puts `context` and a colon before the message, to say what was being done when the error
+    /// happened, as in `line 3: the size "07" is not a plain decimal number`.
+    ///
+    /// The kind, the source and the location stay as they were, so the error still says where it
+    /// began.
+    #[must_use]
+    pub(crate) fn in_context(mut self, context: impl fmt::Display) -> Self {
+        self.message = format!("{context}: {}", self.message);
+        self
+    }
+
     /// Sets the underlying cause, which is then returned by [`source`](StdError::source).
     #[must_use]
     pub fn with_source(mut self, source: impl Into<Box<dyn StdError + Send + Sync>>) -> Self {
@@ -98,6 +109,19 @@ impl Error {
     #[must_use]
     pub fn location(&self) -> Location {
         self.location
+    }
+}
+
+/// Adds [`Error::in_context`] to a result, so that a function can say what it was doing when a
+/// function it called failed.
+pub(crate) trait InContext<T> {
+    /// Puts what `context` returns before the message of the error, if there is one.
+    fn in_context<C: fmt::Display>(self, context: impl FnOnce() -> C) -> Result<T>;
+}
+
+impl<T> InContext<T> for Result<T> {
+    fn in_context<C: fmt::Display>(self, context: impl FnOnce() -> C) -> Self {
+        self.map_err(|error| error.in_context(context()))
     }
 }
 
@@ -175,6 +199,22 @@ mod test {
         let error =
             Error::new(ErrorKind::Unavailable, "cannot load users").with_source("timed out");
         assert_eq!(error.to_string(), "unavailable: cannot load users");
+    }
+
+    #[test]
+    fn context_goes_before_the_message_and_keeps_the_rest() {
+        let failed: Result<()> =
+            Err(Error::new(ErrorKind::NotFound, "no user named 'ada'").with_source("timed out"));
+        let line = line!() - 1;
+        let error = failed
+            .in_context(|| "loading users")
+            .expect_err("it is an error");
+        assert_eq!(
+            error.to_string(),
+            "not found: loading users: no user named 'ada'"
+        );
+        assert_eq!(error.location().line, line);
+        assert!(error.source().is_some());
     }
 
     #[test]

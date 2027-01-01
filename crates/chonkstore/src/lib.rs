@@ -1,56 +1,70 @@
 //! chonkstore: keeps data too large for git in a bucket, with lock files in git.
+//!
+//! A chonk is a named tree of files, such as a training corpus. Its bytes are kept in a store,
+//! where every object is named by the sha256 of its bytes. Git holds two small files per chonk:
+//! a description, which a person writes, and a lock file, which says what the chonk holds at a
+//! commit.
+//!
+//! The data model does not read a store, the network or git:
+//!
+//! - A [`Description`] says where a chonk is cut into [`CutPoint`]s, each a directory that is
+//!   tracked as one unit.
+//! - A [`Listing`] names every file below one cut point.
+//! - A [`LockFile`] names the listing of each cut point.
+//!
+//! The same files always give the same listings and lock lines, byte for byte, on every machine.
+//!
+//! The chonk tree, [`ChonkTree`], is the directory of a worktree where the fetched files of each
+//! chonk are. It has a [`LocalIndex`] per chonk, which records what was fetched.
+//!
+//! A repository says where its lock files and its chonk tree are with [`Locations`].
+//!
+//! # Examples
+//!
+//! Hashing two files, grouping them by a description, and writing the lock file that names their
+//! listing:
+//!
+//! ```
+//! use chonkstore::{ChonkPath, Description, FileSet, LockFile, hash_reader};
+//!
+//! let description = Description::parse(
+//!     r#"
+//!     about = "Scanned field notebooks."
+//!     source = "The survey archive."
+//!     cut = ["*"]
+//!     "#,
+//! )?;
+//! let files = FileSet::new([
+//!     (ChonkPath::new("notebook-a/meta.json")?, hash_reader::<()>(&b"{}"[..])?),
+//!     (ChonkPath::new("notebook-a/p1.jpg")?, hash_reader::<()>(&b"page"[..])?),
+//! ])?;
+//!
+//! let mut lock = LockFile::default();
+//! for (cut_point, listing) in description.group(&files) {
+//!     lock.record(cut_point, &listing, "2026-12-12".parse()?);
+//! }
+//! let text = String::from_utf8(lock.to_bytes())?;
+//! assert!(text.ends_with(" 6 2 2026-12-12 notebook-a\n"));
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
 
 #![cfg_attr(test, expect(clippy::disallowed_macros, reason = "tests assert"))]
 
 mod cli;
 mod error;
-
-use anyhow::Context;
+mod model;
+#[cfg(test)]
+mod tests;
+mod tree;
 
 pub use cli::{Args, LogLevel};
 pub use error::{Error, ErrorKind, Location, Result};
-use error::{Traced, error};
-
-/// Adds up the whole numbers in `text`, which are separated by whitespace.
-///
-/// # Errors
-///
-/// Fails with [`ErrorKind::InvalidInput`] if there are no numbers, if a word is not a whole number,
-/// or if the sum does not fit in an `i64`.
-// TODO: placeholder that shows the error handling; replace with real code.
-pub fn sum(text: &str) -> Result<i64> {
-    if text.trim().is_empty() {
-        return Err(error!(InvalidInput, "there are no numbers to add"));
-    }
-    tracing::debug!(text, "adding up numbers");
-    add_words(text).map_err(|e| error!(InvalidInput, source = e, "cannot add up '{text}'"))
-}
-
-fn add_words(text: &str) -> Result<i64, Traced> {
-    let mut total: i64 = 0;
-    for word in text.split_whitespace() {
-        let number: i64 = word
-            .parse()
-            .with_context(|| format!("'{word}' is not a whole number"))?;
-        total = total.checked_add(number).context("the sum is too large")?;
-    }
-    Ok(total)
-}
-
-#[cfg(test)]
-mod test {
-    use super::*;
-
-    #[test]
-    fn sum_adds_the_numbers() {
-        assert_eq!(sum("1 2\n-4").ok(), Some(-1));
-    }
-
-    #[test]
-    fn sum_rejects_bad_input() {
-        for text in ["", "1 two", "9223372036854775807 1"] {
-            let kind = sum(text).err().map(|e| e.kind());
-            assert_eq!(kind, Some(ErrorKind::InvalidInput), "{text}");
-        }
-    }
-}
+pub use model::{
+    Checksum, ChonkName, ChonkPath, CutPattern, CutPoint, Cuts, DEFAULT_LOCK_DIR, DEFAULT_TREE_DIR,
+    Day, Description, FileEntry, FileSet, Key, Kind, ListedFile, Listing, Locations, LockFile,
+    LockLine, Part, Prefix, Query, Sha256Hash, Within, hash_files, hash_reader,
+};
+pub use tree::{
+    ChonkTree, Fetched, FileLock, Found, LocalIndex, Modified, OnDisk, STATE_DIR, TEMP_SUFFIX,
+    Walked, walk,
+};

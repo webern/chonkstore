@@ -4,7 +4,7 @@ use std::error::Error;
 use std::io::{self, IsTerminal};
 use std::process::ExitCode;
 
-use chonkstore::{Args, LogLevel};
+use chonkstore::{Args, ErrorKind, LogLevel};
 use clap::Parser;
 use tracing::level_filters::LevelFilter;
 
@@ -32,9 +32,28 @@ fn init_logging(level: LogLevel) {
 
 #[expect(clippy::unused_async, reason = "TODO: await the real work here")]
 async fn run(args: &Args) -> chonkstore::Result<()> {
-    let total = chonkstore::sum(&args.numbers.join(" "))?;
+    let total = sum(&args.numbers)?;
     println!("{total}");
     Ok(())
+}
+
+/// Adds up the whole numbers in `words`.
+// TODO: placeholder that goes when the commands are written.
+fn sum(words: &[String]) -> chonkstore::Result<i64> {
+    let invalid = |message: String| chonkstore::Error::new(ErrorKind::InvalidInput, message);
+    if words.is_empty() {
+        return Err(invalid("there are no numbers to add".to_owned()));
+    }
+    let mut total: i64 = 0;
+    for word in words {
+        let number: i64 = word
+            .parse()
+            .map_err(|e| invalid(format!("'{word}' is not a whole number")).with_source(e))?;
+        total = total
+            .checked_add(number)
+            .ok_or_else(|| invalid("the sum is too large".to_owned()))?;
+    }
+    Ok(total)
 }
 
 // At the debug and trace levels the error is printed a second time, with every field.
