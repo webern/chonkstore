@@ -159,8 +159,11 @@ jobs:
       - name: Check the oldest supported Rust
         run: make check-msrv
 
-      # --allow-dirty because the version change is uncommitted.
+      # --allow-dirty because the version change is uncommitted. Only for a release that is
+      # starting: the run that started it made this check, and cargo may refuse to package a crate
+      # that is on crates.io already.
       - name: Check the crates package
+        if: ${{ needs.plan.outputs.mode == 'fresh' }}
         run: make check-publish CARGO_FLAGS="--locked --allow-dirty"
 
   # One archive per target, each built natively on its own runner, from the same tree verify checked.
