@@ -21,6 +21,7 @@ mod key;
 mod listing;
 mod locations;
 mod lock;
+mod names;
 mod path;
 mod query;
 mod text;
@@ -34,6 +35,10 @@ pub use key::{Key, Kind, Prefix};
 pub use listing::{ListedFile, Listing};
 pub use locations::{DEFAULT_LOCK_DIR, DEFAULT_TREE_DIR, Locations};
 pub use lock::{LockFile, LockLine};
+pub(crate) use names::shared_temp_path;
+pub use names::{
+    DEFAULT_COMMAND, DEFAULT_STATE_DIR, DEFAULT_STORE_ENV, DEFAULT_TEMP_SUFFIX, Names,
+};
 pub use path::{ChonkName, ChonkPath};
 pub use query::{Part, Query, Within};
 pub(crate) use text::{body_lines, parse_count, split_field};

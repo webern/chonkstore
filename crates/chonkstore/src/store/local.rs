@@ -8,11 +8,10 @@ use std::path::{Path, PathBuf};
 use super::{
     Checked, Download, Store, Stored, TransferError, Upload, Uploaded, flush_all, place_all,
 };
-#[cfg(doc)]
-use crate::STORE_ENV;
 use crate::error::{Result, error};
-use crate::model::{Key, Kind, Prefix, Sha256Hash, hash_reader};
-use crate::tree::{TEMP_SUFFIX, temp_name};
+use crate::model::{
+    DEFAULT_TEMP_SUFFIX, Key, Kind, Prefix, Sha256Hash, hash_reader, shared_temp_path,
+};
 
 /// A directory with the layout of a bucket: `objects/sha256/<2 hex>/<hash>` and
 /// `listings/sha256/<2 hex>/<hash>`.
@@ -57,7 +56,7 @@ impl LocalStore {
         let destination = self.path(key);
         let dir = destination.parent().unwrap_or(&self.root);
         fs::create_dir_all(dir)?;
-        Ok(dir.join(temp_name(&key.hash.to_string())))
+        Ok(shared_temp_path(&destination))
     }
 
     /// Takes each file of `checked` into the store as its key, without copying it again. Each is
@@ -176,8 +175,9 @@ impl LocalStore {
         }
     }
 
-    /// Copies `key` to the temp name of `request`, ready for [`place_all`].
-    fn copy_out(&self, request: &Download, temp: &Path) -> Result<(), TransferError> {
+    /// Copies the key of `request` to its temp file, ready for [`place_all`].
+    fn copy_out(&self, request: &Download) -> Result<(), TransferError> {
+        let temp = &request.temp;
         let source = match File::open(self.path(&request.key)) {
             Ok(source) => source,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -200,7 +200,11 @@ impl LocalStore {
     ///
     /// Nothing else may be writing to the store while it runs, or its temp files would go too. A
     /// backup sweeps the directory it copies into, so publishing into a backup directory, with
-    /// [`STORE_ENV`] naming it, while a backup into it runs is not supported.
+    /// the environment variable of the program naming it, while a backup into it runs is not
+    /// supported.
+    ///
+    /// A temp file here is one whose name ends in [`DEFAULT_TEMP_SUFFIX`], whatever names the
+    /// program goes by.
     ///
     /// # Errors
     ///
@@ -270,7 +274,11 @@ fn sweep_dir(dir: &Path) -> Result<()> {
     };
     for entry in entries {
         let entry = entry.map_err(unread)?;
-        if entry.file_name().to_string_lossy().ends_with(TEMP_SUFFIX) {
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .ends_with(DEFAULT_TEMP_SUFFIX)
+        {
             let path = entry.path();
             fs::remove_file(&path)
                 .map_err(|e| error!(Unavailable, source = e, "removing {}", path.display()))?;
@@ -329,11 +337,9 @@ impl Store for LocalStore {
     /// Never fails as a whole: every failure here belongs to one transfer. The batch is placed
     /// together, so the downloads that are to be flushed are flushed all at once.
     fn download(&self, requests: &[Download]) -> Result<Vec<Result<Checked, TransferError>>> {
-        let temps: Vec<PathBuf> = requests.iter().map(Download::temp_path).collect();
         let copies: Vec<Result<(), TransferError>> = requests
             .iter()
-            .zip(&temps)
-            .map(|(request, temp)| self.copy_out(request, temp))
+            .map(|request| self.copy_out(request))
             .collect();
         let places: Vec<usize> = (0..requests.len())
             .filter(|place| copies.get(*place).is_some_and(Result::is_ok))
@@ -344,7 +350,8 @@ impl Store for LocalStore {
             .collect();
         let placing: Vec<(&Download, &Path)> = places
             .iter()
-            .filter_map(|place| Some((requests.get(*place)?, temps.get(*place)?.as_path())))
+            .filter_map(|place| requests.get(*place))
+            .map(|request| (request, request.temp.as_path()))
             .collect();
         for (place, placed) in places.iter().zip(place_all(&placing)) {
             if let Some(outcome) = outcomes.get_mut(*place) {
@@ -438,7 +445,7 @@ mod test {
     use chonkstore_storage::Crc32c;
 
     use super::LocalStore;
-    use crate::model::{Key, Kind, Prefix, Sha256Hash};
+    use crate::model::{Key, Kind, Prefix, Sha256Hash, shared_temp_path};
     use crate::store::{Checked, Download, Store, Stored, TransferError, Upload, Uploaded};
 
     fn object(bytes: &[u8]) -> Key {
@@ -617,24 +624,28 @@ mod test {
             Download {
                 key,
                 size: Some(6),
+                temp: shared_temp_path(&tree.join("a b/hello.txt")),
                 destination: tree.join("a b/hello.txt"),
                 flush: true,
             },
             Download {
                 key,
                 size: None,
+                temp: shared_temp_path(&tree.join("again.txt")),
                 destination: tree.join("again.txt"),
                 flush: true,
             },
             Download {
                 key: object(b"absent"),
                 size: Some(6),
+                temp: shared_temp_path(&tree.join("absent")),
                 destination: tree.join("absent"),
                 flush: true,
             },
             Download {
                 key,
                 size: Some(7),
+                temp: shared_temp_path(&tree.join("wrong size")),
                 destination: tree.join("wrong size"),
                 flush: true,
             },
@@ -669,6 +680,7 @@ mod test {
         let request = Download {
             key,
             size: Some(6),
+            temp: shared_temp_path(&tree.join("hello.txt")),
             destination: tree.join("hello.txt"),
             flush: true,
         };
@@ -699,6 +711,7 @@ mod test {
             let request = Download {
                 key,
                 size: Some(6),
+                temp: shared_temp_path(&temp.clone()),
                 destination: temp.clone(),
                 flush: false,
             };

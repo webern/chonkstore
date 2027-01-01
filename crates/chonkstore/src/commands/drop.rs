@@ -224,7 +224,8 @@ fn files_on_disk(
     }
     let description = Description::load(workspace.repo, workspace.locations, chonk)?;
     let ignore = description.map_or_default(|description| description.ignore);
-    let walked = walk(&dir, &ignore).in_context(|| format!("in {}", tree.chonk_shown(chonk)))?;
+    let walked = walk(&dir, &ignore, tree.names())
+        .in_context(|| format!("in {}", tree.chonk_shown(chonk)))?;
     Ok(walked
         .files
         .into_iter()
@@ -256,7 +257,10 @@ fn base_hashes(
             })
         })
         .collect();
-    let listings = workspace.cache.listings(workspace.store, &wanted)?;
+    let listings =
+        workspace
+            .cache
+            .listings(workspace.store, &wanted, workspace.locations.names())?;
     let base_hash = |path: &ChonkPath, owner: &Option<CutPoint>| {
         let owner = owner.as_ref()?;
         let listing = listings.get(index.bases.get(owner)?)?;

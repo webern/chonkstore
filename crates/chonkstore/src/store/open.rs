@@ -8,7 +8,7 @@ use chonkstore_storage::BucketAddress;
 
 use super::Store;
 use super::opener::Openers;
-use super::settings::{STORE_ENV, Settings};
+use super::settings::Settings;
 use crate::error::{Error, ErrorKind, Result, error};
 use crate::model::Locations;
 
@@ -59,9 +59,13 @@ impl StoreAddress {
         }
     }
 
-    /// The store a program uses in the repository at `repo`: what `env` names, which is the value
-    /// of [`STORE_ENV`], when it is set and not empty, and otherwise the bucket in the settings
-    /// file of the repository.
+    /// The store a program uses in the repository at `repo`: what `env` names, when it is set and
+    /// not empty, and otherwise the bucket in the settings file of the repository.
+    ///
+    /// `env` is the value of the environment variable that the names of `locations` name, which
+    /// is `CHONKSTORE_STORE` unless the program goes by other [`Names`](crate::Names). The caller
+    /// reads it, and the messages here name the variable. [`Openers::open`] reads it and opens
+    /// the store in one call.
     ///
     /// # Errors
     ///
@@ -72,6 +76,7 @@ impl StoreAddress {
         let Some(value) = env.filter(|value| !value.is_empty()) else {
             return Ok(Self::Bucket(Settings::load(repo, locations)?.store));
         };
+        let variable = locations.names().store_env();
         let unset = format!(
             "It names a directory, or the address of a bucket such as gs://<bucket>/<root>, to \
              use as the store instead of the one in {}; unset it to use that one",
@@ -80,13 +85,13 @@ impl StoreAddress {
         match Self::parse(value.as_ref()) {
             Ok(Self::Directory(dir)) if !dir.is_dir() => Err(error!(
                 InvalidInput,
-                "{STORE_ENV} is set to {}, which is not a directory. {unset}",
+                "{variable} is set to {}, which is not a directory. {unset}",
                 dir.display()
             )),
             Ok(address) => Ok(address),
             Err(error) => Err(Error::new(
                 ErrorKind::InvalidInput,
-                format!("{STORE_ENV} is set to {}. {unset}", value.display()),
+                format!("{variable} is set to {}. {unset}", value.display()),
             )
             .with_source(error)),
         }
@@ -103,8 +108,9 @@ impl fmt::Display for StoreAddress {
 }
 
 /// Opens the store that the `chonkstore` command uses in the repository at `repo`: what the
-/// environment variable [`STORE_ENV`] names when it is set, and otherwise the bucket in the
-/// settings file of the repository.
+/// environment variable of the names of `locations` names when it is set, which is
+/// `CHONKSTORE_STORE` unless the program goes by other [`Names`](crate::Names), and otherwise the
+/// bucket in the settings file of the repository.
 ///
 /// It is [`Openers::open`] of the default set of openers, which reaches a `gs://` bucket with
 /// [`GcloudOpener`](super::GcloudOpener). A program that reaches another storage service, or
@@ -143,8 +149,8 @@ mod test {
     use anyhow::{Context, Result};
 
     use super::{StoreAddress, open_address};
-    use crate::model::Locations;
-    use crate::store::{STORE_ENV, Settings};
+    use crate::model::{Locations, Names};
+    use crate::store::Settings;
 
     fn bucket(text: &str) -> Result<StoreAddress> {
         Ok(StoreAddress::parse(text.as_ref())?)
@@ -189,8 +195,17 @@ mod test {
         ] {
             let error = choose(Some(bad.into())).err();
             let message = error.context(format!("{bad} was accepted"))?.to_string();
-            assert!(message.contains(STORE_ENV), "{message}");
+            assert!(message.contains("CHONKSTORE_STORE is set to"), "{message}");
         }
+        // A program that reads another variable is told of its own.
+        let ours = locations
+            .clone()
+            .with_names(Names::new("ourtool chonk", "OURTOOL_STORE")?);
+        let missing = repo.join("missing").into_os_string();
+        let error = StoreAddress::choose(Some(missing), repo, &ours).err();
+        let message = error.context("a missing directory was chosen")?.to_string();
+        assert!(message.contains("OURTOOL_STORE is set to"), "{message}");
+        assert!(!message.contains("CHONKSTORE"), "{message}");
         Ok(())
     }
 

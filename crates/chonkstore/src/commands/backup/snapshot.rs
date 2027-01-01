@@ -6,9 +6,8 @@ use std::path::{Path, PathBuf};
 
 use super::{Backup, unavailable};
 use crate::error::{Result, Traced};
-use crate::model::Day;
+use crate::model::{DEFAULT_TEMP_SUFFIX, Day, shared_temp_path};
 use crate::store::flush_all;
-use crate::tree::{TEMP_SUFFIX, temp_name};
 
 impl Backup {
     /// Copies the files of `lock_dir`, the lock directory of the repository at `repo`, into
@@ -35,8 +34,8 @@ impl Backup {
         source.extend(lock_dir.split('/'));
         let snapshot = backups.join(&name);
         let taken = sweep(&backups)
-            .and_then(|()| copy_dir(&source, &backups.join(temp_name(&name))))
-            .and_then(|temp| replace(&backups, &temp, &snapshot, &name));
+            .and_then(|()| copy_dir(&source, &shared_temp_path(&snapshot)))
+            .and_then(|temp| replace(&backups, &temp, &snapshot));
         taken.map_err(unavailable(format_args!(
             "copying {lock_dir}/ to {}",
             snapshot.display()
@@ -45,13 +44,18 @@ impl Backup {
     }
 }
 
-/// Creates `backups`, and removes the temp directories a backup that was stopped left in it. The
-/// backup that calls this holds the lock, so none of them is in use.
+/// Creates `backups`, and removes the temp directories a backup that was stopped left in it, which
+/// are those whose names end in [`DEFAULT_TEMP_SUFFIX`]. The backup that calls this holds the
+/// lock, so none of them is in use.
 fn sweep(backups: &Path) -> Result<(), Traced> {
     fs::create_dir_all(backups)?;
     for entry in fs::read_dir(backups)? {
         let entry = entry?;
-        if entry.file_name().to_string_lossy().ends_with(TEMP_SUFFIX) {
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .ends_with(DEFAULT_TEMP_SUFFIX)
+        {
             fs::remove_dir_all(entry.path())?;
         }
     }
@@ -80,9 +84,9 @@ fn copy_dir(source: &Path, temp: &Path) -> Result<PathBuf, Traced> {
 }
 
 /// Renames `temp` to `snapshot`, both in `backups`, moving aside and then removing a snapshot
-/// that is there already. `name` is the name of the snapshot.
-fn replace(backups: &Path, temp: &Path, snapshot: &Path, name: &str) -> Result<(), Traced> {
-    let old = backups.join(temp_name(name));
+/// that is there already.
+fn replace(backups: &Path, temp: &Path, snapshot: &Path) -> Result<(), Traced> {
+    let old = shared_temp_path(snapshot);
     let replacing = snapshot.exists();
     if replacing {
         fs::rename(snapshot, &old)?;

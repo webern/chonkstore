@@ -350,7 +350,7 @@ impl<P: Provider, X: Transport> Store for BucketStore<P, X> {
                 outcomes.push(Err(error.into()));
                 continue;
             }
-            let into = request.temp_path();
+            let into = request.temp.clone();
             sent.push((place, storage::Download { name, into }));
             outcomes.push(Err(TransferError::Other("it was not sent".to_owned())));
         }
@@ -415,7 +415,7 @@ mod test {
     };
 
     use super::{Advice, BucketStore};
-    use crate::model::{Key, Kind, Prefix, Sha256Hash};
+    use crate::model::{Key, Kind, Prefix, Sha256Hash, shared_temp_path};
     use crate::store::{Download, Store, Stored, TransferError, Upload, Uploaded};
 
     /// Gives `token-1`, `token-2` and so on, one more each time it is asked, and fails once it
@@ -572,12 +572,14 @@ mod test {
             Download {
                 key: object(b"early"),
                 size: Some(5),
+                temp: shared_temp_path(&dir.path().join("a/early")),
                 destination: dir.path().join("a/early"),
                 flush: true,
             },
             Download {
                 key: object(b"late"),
                 size: Some(4),
+                temp: shared_temp_path(&dir.path().join("late")),
                 destination: dir.path().join("late"),
                 flush: true,
             },
@@ -623,6 +625,7 @@ mod test {
             .map(|name| Download {
                 key: object(name.as_bytes()),
                 size: None,
+                temp: shared_temp_path(&dir.path().join(name)),
                 destination: dir.path().join(name),
                 flush: true,
             })
@@ -649,6 +652,7 @@ mod test {
         let outcomes = faked.store.download(&[Download {
             key: object(b"x"),
             size: None,
+            temp: shared_temp_path(&dir.path().join("x")),
             destination: dir.path().join("x"),
             flush: true,
         }])?;
@@ -711,6 +715,7 @@ mod test {
         let outcomes = faked.store.download(&[Download {
             key: object(b"something else"),
             size: None,
+            temp: shared_temp_path(&dir.path().join("wrong")),
             destination: dir.path().join("wrong"),
             flush: true,
         }])?;

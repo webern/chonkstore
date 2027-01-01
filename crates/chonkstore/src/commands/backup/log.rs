@@ -9,6 +9,7 @@ use std::process::Command;
 use super::Copied;
 use crate::error::{Result, error};
 use crate::model::Day;
+use crate::model::Names;
 use crate::repo::git;
 use crate::tree::write_atomically;
 
@@ -69,11 +70,11 @@ impl Record {
     }
 
     /// The bytes of the log at `path`, or its header alone when it is missing. `shown` is the log
-    /// as a message names it.
+    /// as a message names it, and `names` are the names the program goes by.
     ///
     /// It is read before a backup starts, so that a log the backup could not add to stops it
     /// before it copies anything.
-    pub(super) fn read_log(path: &Path, shown: &str) -> Result<Vec<u8>> {
+    pub(super) fn read_log(path: &Path, shown: &str, names: &Names) -> Result<Vec<u8>> {
         let log = match fs::read(path) {
             Ok(log) => log,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -90,8 +91,9 @@ impl Record {
         {
             return Err(error!(
                 InvalidInput,
-                "{shown} is in another format: this chonkstore writes version {VERSION}; the log \
-                 is version {version}"
+                "{shown} is in another format: this {} writes version {VERSION}; the log is \
+                 version {version}",
+                names.command()
             ));
         }
         if !log.starts_with(HEADER.as_bytes()) || !log.ends_with(b"\n") {
@@ -106,10 +108,11 @@ impl Record {
     }
 
     /// Writes the log at `path` as `old_log`, the bytes [`Record::read_log`] gave, with the line
-    /// of this record after them.
-    pub(super) fn append(&self, path: &Path, mut old_log: Vec<u8>) -> Result<()> {
+    /// of this record after them. The log is in a worktree, so its temp file has the temp suffix
+    /// of `names`.
+    pub(super) fn append(&self, path: &Path, mut old_log: Vec<u8>, names: &Names) -> Result<()> {
         old_log.extend_from_slice(self.line().as_bytes());
-        write_atomically(path, &old_log)
+        write_atomically(path, &old_log, names)
     }
 }
 

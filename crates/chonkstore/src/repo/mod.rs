@@ -185,7 +185,7 @@ pub fn repo_root() -> Result<PathBuf> {
         error!(
             NotFound,
             source = e,
-            "chonkstore reads the lock files in git, and must be run inside a git repository"
+            "the current directory is not in a git repository, which is where the lock files are"
         )
     })?;
     Ok(PathBuf::from(String::from_utf8_lossy(&output).trim_end()))

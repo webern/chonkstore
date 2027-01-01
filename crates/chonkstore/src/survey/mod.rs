@@ -97,8 +97,7 @@ pub struct Survey {
     /// is uploaded only after its objects, and those the local index records, when it was written
     /// with this store, since it records only files fetched from it or published to it.
     known: BTreeSet<Sha256Hash>,
-    /// Temp files of chonkstore found in the chonk tree, left over unless a chonkstore is
-    /// running.
+    /// Temp files found in the chonk tree, left over unless a fetch or a publish is running.
     pub temps: Vec<PathBuf>,
 }
 
@@ -350,22 +349,24 @@ impl Start {
         Err(error!(
             InvalidInput,
             "{} has moved since these were fetched here, so the chonk tree is older than it: {}. \
-             Bring them up to date with `chonkstore fetch {}`, which leaves local edits alone, \
-             then try again",
+             Bring them up to date with `{} fetch {}`, which leaves local edits alone, then try \
+             again",
             self.locations.lock_path(chonk),
             moved.join(", "),
+            self.locations.names().command(),
             moved.join(" ")
         ))
     }
 
-    /// The files on disk in the cut points in scope, and the temp files chonkstore left anywhere
-    /// in the chonk.
+    /// The files on disk in the cut points in scope, and the temp files left anywhere in the
+    /// chonk.
     fn look(&self, rehash: bool) -> Result<(BTreeMap<ChonkPath, Seen>, Vec<PathBuf>)> {
         let chonk = &self.chonk;
         let dir = self.tree.chonk_dir(chonk);
         let shown = self.tree.chonk_shown(chonk);
         let walked = if dir.is_dir() {
-            walk(&dir, &self.description.ignore).in_context(|| format!("in {shown}"))?
+            walk(&dir, &self.description.ignore, self.tree.names())
+                .in_context(|| format!("in {shown}"))?
         } else {
             Walked::default()
         };

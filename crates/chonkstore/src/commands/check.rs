@@ -201,7 +201,8 @@ fn read_listings(
     problems: &mut Vec<String>,
 ) -> BTreeMap<Sha256Hash, Listing> {
     let (cache, store) = (workspace.cache, workspace.store);
-    if let Ok(listings) = cache.listings(store, wanted) {
+    let names = workspace.locations.names();
+    if let Ok(listings) = cache.listings(store, wanted, names) {
         return listings;
     }
     // Something failed. Read them one at a time to find which.
@@ -210,7 +211,7 @@ fn read_listings(
         if listings.contains_key(&one.hash) {
             continue;
         }
-        match cache.listings(store, std::slice::from_ref(one)) {
+        match cache.listings(store, std::slice::from_ref(one), names) {
             Ok(read) => listings.extend(read),
             Err(error) => {
                 // The message of the cache has a line per listing; this one is about one.

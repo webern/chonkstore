@@ -11,10 +11,9 @@ use chonkstore_storage::{Crc32c, Crc32cHasher};
 
 #[cfg(doc)]
 use super::{LocalStore, Store};
-use crate::model::{Checksum, Key, Sha256Hash, hash_reader};
 #[cfg(doc)]
-use crate::tree::TEMP_SUFFIX;
-use crate::tree::temp_name;
+use crate::model::Names;
+use crate::model::{Checksum, Key, Sha256Hash, hash_reader};
 
 /// The CRC-32C that an [`Upload`] carries, computed while a file is read for its sha256.
 impl Checksum for Crc32cHasher {
@@ -39,6 +38,17 @@ pub struct Download {
     pub size: Option<u64>,
     /// The file the bytes end up in, replacing what is there.
     pub destination: PathBuf,
+    /// The file the store writes the bytes to before they are checked, so that the destination
+    /// only ever holds checked bytes. It is beside the destination, and no other transfer has
+    /// the same one.
+    ///
+    /// For a destination in a chonk tree it is what [`Names::temp_path`] gives, which ends in the
+    /// temp suffix of the program, so that a walk of the chonk tree passes over it.
+    ///
+    /// A leftover from an earlier process could have the same name, and a store may truncate it
+    /// instead of refusing it. That is harmless, because the bytes are checked before they are
+    /// placed.
+    pub temp: PathBuf,
     /// Whether the bytes are flushed to disk before they are renamed to the destination, so that
     /// after a crash the destination holds the checked bytes or does not exist.
     ///
@@ -49,22 +59,6 @@ pub struct Download {
 }
 
 impl Download {
-    /// A name beside the destination to write the bytes to before they are checked, so that the
-    /// destination only ever holds checked bytes. It ends in [`TEMP_SUFFIX`], so a walk of the
-    /// chonk tree passes over it, and no two calls in this process give the same name.
-    ///
-    /// A leftover from an earlier process with the same id could have the same name, and a store
-    /// may truncate it instead of refusing it. That is harmless, because the bytes are checked
-    /// before they are placed.
-    #[must_use]
-    pub fn temp_path(&self) -> PathBuf {
-        let name = self
-            .destination
-            .file_name()
-            .map_or_default(|name| name.to_string_lossy().into_owned());
-        self.destination.with_file_name(temp_name(&name))
-    }
-
     /// [`place_all`] for one download, for tests.
     #[cfg(test)]
     pub(crate) fn place(&self, temp: &Path) -> Result<Checked, TransferError> {
@@ -297,25 +291,25 @@ mod test {
     use chonkstore_storage::{Crc32c, Crc32cHasher};
 
     use super::{Download, TransferError};
-    use crate::model::{Key, Kind, hash_reader};
+    use crate::model::{Key, Kind, Names, hash_reader};
 
     const HELLO: &str = "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03";
 
     #[test]
     fn placing_checks_size_and_hash() -> Result<()> {
         let dir = tempfile::tempdir()?;
+        let destination = dir.path().join("hello.txt");
         let request = Download {
             key: Key {
                 kind: Kind::Object,
                 hash: HELLO.parse()?,
             },
             size: Some(6),
-            destination: dir.path().join("hello.txt"),
+            temp: Names::default().temp_path(&destination),
+            destination,
             flush: true,
         };
-        let first = request.temp_path();
-        assert_ne!(first, request.temp_path());
-        assert_eq!(first.parent(), Some(dir.path()));
+        let first = request.temp.clone();
 
         fs::write(&first, b"hello!")?;
         assert!(matches!(

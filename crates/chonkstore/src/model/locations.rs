@@ -1,6 +1,7 @@
 //! Where a repository keeps the two things chonkstore reads and writes in it: the lock files and
 //! descriptions, which are in git, and the chonk tree, which is not.
 
+use super::names::Names;
 use super::path::{ChonkName, ChonkPath};
 use crate::error::{InContext, Result, error};
 
@@ -20,6 +21,10 @@ pub const DEFAULT_TREE_DIR: &str = ".chonks";
 /// Both paths are separated by `/`, and neither is inside the other. Messages show a file by
 /// these paths, so they read the same on every machine.
 ///
+/// The locations also carry the [`Names`] the program goes by, since everything that is given the
+/// locations writes messages or files that use them. They are the names of the `chonkstore`
+/// command unless [`Locations::with_names`] gives others.
+///
 /// # Examples
 ///
 /// ```
@@ -35,10 +40,12 @@ pub const DEFAULT_TREE_DIR: &str = ".chonks";
 pub struct Locations {
     lock_dir: String,
     tree_dir: String,
+    names: Names,
 }
 
 impl Locations {
-    /// The locations `lock_dir` and `tree_dir`, each relative to the top of the repository.
+    /// The locations `lock_dir` and `tree_dir`, each relative to the top of the repository, with
+    /// the names of the `chonkstore` command.
     ///
     /// # Errors
     ///
@@ -58,7 +65,22 @@ impl Locations {
         Ok(Self {
             lock_dir: lock_dir.to_owned(),
             tree_dir: tree_dir.to_owned(),
+            names: Names::default(),
         })
+    }
+
+    /// The same locations for a program that goes by `names`: its messages name its command and
+    /// its environment variable, and its chonk tree has its record directory and its temp files.
+    #[must_use]
+    pub fn with_names(mut self, names: Names) -> Self {
+        self.names = names;
+        self
+    }
+
+    /// The names the program goes by.
+    #[must_use]
+    pub fn names(&self) -> &Names {
+        &self.names
     }
 
     /// The directory of the lock files and descriptions.
@@ -86,12 +108,13 @@ impl Locations {
     }
 }
 
-/// [`DEFAULT_LOCK_DIR`] and [`DEFAULT_TREE_DIR`].
+/// [`DEFAULT_LOCK_DIR`] and [`DEFAULT_TREE_DIR`], with the names of the `chonkstore` command.
 impl Default for Locations {
     fn default() -> Self {
         Self {
             lock_dir: DEFAULT_LOCK_DIR.to_owned(),
             tree_dir: DEFAULT_TREE_DIR.to_owned(),
+            names: Names::default(),
         }
     }
 }

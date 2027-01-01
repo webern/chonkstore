@@ -9,10 +9,11 @@ use anyhow::{Context, Result};
 use super::fetch;
 use crate::ErrorKind;
 use crate::model::{ChonkName, ChonkPath, CutPoint, Key, Prefix};
+use crate::model::{DEFAULT_STATE_DIR as STATE_DIR, DEFAULT_TEMP_SUFFIX as TEMP_SUFFIX};
 use crate::store::{Checked, Download, LocalStore, Store, Stored, TransferError, Upload, Uploaded};
 use crate::survey::Workspace;
 use crate::tests::fixture::{Fixture, commit_all, run_git};
-use crate::tree::{LocalIndex, STATE_DIR, TEMP_SUFFIX};
+use crate::tree::LocalIndex;
 
 const V1: [(&str, &[u8]); 5] = [
     ("work/meta.json", b"{}"),
@@ -288,7 +289,7 @@ fn local_edits_are_left_alone() -> Result<()> {
     fixture.write("photos/README", "mine")?;
     let out = fetch_paths(&fixture, &["photos/README"])?;
     assert!(
-        out.contains("a file chonkstore did not fetch is in its place"),
+        out.contains("a file that was not fetched is in its place"),
         "{out}"
     );
     assert_eq!(fixture.read("photos/README")?, "mine");

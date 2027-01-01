@@ -1,45 +1,25 @@
-//! Temp files, and writing a file so that an interruption cannot leave half of it.
+//! Writing a file of a worktree so that an interruption cannot leave half of it.
 
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::Path;
-use std::process;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::error::{Result, error};
+use crate::model::Names;
 
-/// How the name of every temp file ends that chonkstore writes on its way into a store or a chonk
-/// tree.
+/// Writes `bytes` to `path`, a file in a worktree, through a temp file beside it, flushed and then
+/// renamed into place, so that an interruption leaves either the old file or the new one. The
+/// directory is flushed too, so that the rename itself survives a crash.
 ///
-/// A walk of a chonk tree passes over a file with this ending, so a download in progress is not
-/// taken for one of the chonk's files.
-pub const TEMP_SUFFIX: &str = ".chonkstore-part";
-
-/// A hidden temp name derived from `name`, ending in [`TEMP_SUFFIX`].
-///
-/// A count makes it unique in this process, and the process id keeps it apart from other
-/// processes running at the same time. One left behind by an earlier process that had the same id
-/// could have the same name, which is why temp files are opened with `File::create_new`.
-pub(crate) fn temp_name(name: &str) -> String {
-    static COUNT: AtomicU64 = AtomicU64::new(0);
-    let count = COUNT.fetch_add(1, Ordering::Relaxed);
-    format!(".{name}.{}-{count}{TEMP_SUFFIX}", process::id())
-}
-
-/// Writes `bytes` to `path` through a temp file beside it, flushed and then renamed into place, so
-/// that an interruption leaves either the old file or the new one. The directory is flushed too, so
-/// that the rename itself survives a crash.
-pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
+/// The temp file has the temp suffix of `names`, the names the program goes by.
+pub(crate) fn write_atomically(path: &Path, bytes: &[u8], names: &Names) -> Result<()> {
     let dir = path
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     fs::create_dir_all(dir)
         .map_err(|e| error!(Unavailable, source = e, "creating {}", dir.display()))?;
-    let name = path
-        .file_name()
-        .map_or_default(|name| name.to_string_lossy().into_owned());
-    let temp = dir.join(temp_name(&name));
+    let temp = names.temp_path(path);
     let written = File::create_new(&temp).and_then(|mut file| {
         file.write_all(bytes)?;
         file.sync_all()

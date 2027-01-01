@@ -19,7 +19,7 @@ use super::Store;
 use super::bucket::{Advice, BucketStore};
 use super::local::LocalStore;
 use super::open::StoreAddress;
-use super::settings::{STORE_ENV, Settings};
+use super::settings::Settings;
 use crate::error::{InContext, Result, error};
 use crate::model::Locations;
 
@@ -150,17 +150,33 @@ impl Openers {
         self
     }
 
-    /// Opens the store a program uses in the repository at `repo`: what the environment variable
-    /// [`STORE_ENV`] names when it is set, and otherwise the bucket in the settings file of the
-    /// repository. It is [`StoreAddress::choose`], then [`Openers::open_address`].
+    /// Opens the store a program uses in the repository at `repo`: what its environment variable
+    /// names when it is set, and otherwise the bucket in the settings file of the repository.
+    ///
+    /// The variable is the one the names of `locations` name: `CHONKSTORE_STORE`, unless the
+    /// program goes by other [`Names`](crate::Names). It is read here, and the rest is
+    /// [`Openers::open_chosen`].
     ///
     /// # Errors
     ///
-    /// Fails as [`StoreAddress::choose`] and [`Openers::open_address`] do. When no opener of the
-    /// set takes the scheme of the address, the error also says whether the environment variable
-    /// or the settings file named it.
+    /// Fails as [`Openers::open_chosen`] does.
+    ///
+    /// # Examples
+    ///
+    /// A program that is run as `ourtool chonk` and reads `OURTOOL_CHONK_STORE` opens its store
+    /// as the `chonkstore` command opens its own:
+    ///
+    /// ```no_run
+    /// use chonkstore::{Locations, Names, Openers, repo_root};
+    ///
+    /// let names = Names::new("ourtool chonk", "OURTOOL_CHONK_STORE")?;
+    /// let locations = Locations::default().with_names(names);
+    /// let store = Openers::default().open(&repo_root()?, &locations)?;
+    /// # Ok::<(), chonkstore::Error>(())
+    /// ```
     pub fn open(&self, repo: &Path, locations: &Locations) -> Result<Box<dyn Store>> {
-        self.open_chosen(env::var_os(STORE_ENV), repo, locations)
+        let env = env::var_os(locations.names().store_env());
+        self.open_chosen(env, repo, locations)
     }
 
     /// Opens the store at `address`. A directory is a [`LocalStore`], and a bucket is whatever
@@ -181,16 +197,27 @@ impl Openers {
         }
     }
 
-    /// [`Openers::open`], with the value of [`STORE_ENV`] given as `env` and not read from the
-    /// environment.
-    fn open_chosen(
+    /// Opens the store a program uses in the repository at `repo`, as [`Openers::open`] does, with
+    /// the value of the environment variable given as `env` and not read from the environment:
+    /// what `env` names when it is set and not empty, and otherwise the bucket in the settings
+    /// file of the repository. It is [`StoreAddress::choose`], then [`Openers::open_address`].
+    ///
+    /// A program that takes the store to use from somewhere other than its environment, such as
+    /// an argument, gives it here.
+    ///
+    /// # Errors
+    ///
+    /// Fails as [`StoreAddress::choose`] and [`Openers::open_address`] do. When no opener of the
+    /// set takes the scheme of the address, the error also says whether the environment variable
+    /// or the settings file named it, and names the variable as the names of `locations` do.
+    pub fn open_chosen(
         &self,
         env: Option<OsString>,
         repo: &Path,
         locations: &Locations,
     ) -> Result<Box<dyn Store>> {
         let named_by = match env.as_ref().filter(|value| !value.is_empty()) {
-            Some(_) => STORE_ENV.to_owned(),
+            Some(_) => locations.names().store_env().to_owned(),
             None => Settings::path(locations),
         };
         let address = StoreAddress::choose(env, repo, locations)?;
@@ -241,7 +268,7 @@ mod test {
     use super::{Opener, Openers};
     use crate::ErrorKind;
     use crate::model::Locations;
-    use crate::store::{LocalStore, STORE_ENV, Settings, Store, StoreAddress};
+    use crate::store::{LocalStore, Settings, Store, StoreAddress};
 
     /// The opener of a made-up storage service, which keeps the bucket `<name>` in the directory
     /// `<dir>/<name>`. It does not use any of the code that reaches Google Cloud Storage.
@@ -321,10 +348,8 @@ mod test {
         );
         assert_eq!(
             message(Some("ftp://other-bucket/tmp"))?,
-            format!(
-                "invalid input: {STORE_ENV} names the store ftp://other-bucket/tmp: `ftp://` is \
-                 not a kind of bucket address this program knows. It knows `fake://`, `gs://`"
-            )
+            "invalid input: CHONKSTORE_STORE names the store ftp://other-bucket/tmp: `ftp://` is \
+             not a kind of bucket address this program knows. It knows `fake://`, `gs://`"
         );
         let address = StoreAddress::parse("gs://example-bucket".as_ref())?;
         let none = Openers::empty().open_address(address).err();

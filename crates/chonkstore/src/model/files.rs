@@ -36,8 +36,8 @@ impl<E> FileSet<E> {
                 Entry::Occupied(occupied) => {
                     return Err(error!(
                         InvalidInput,
-                        "{} is on disk twice, once composed (NFC) and once decomposed (NFD); the \
-                         chonkstore stores both as one name. Rename one.",
+                        "{} is on disk twice, once composed (NFC) and once decomposed (NFD); \
+                         both are stored as one name. Rename one.",
                         occupied.key()
                     ));
                 }

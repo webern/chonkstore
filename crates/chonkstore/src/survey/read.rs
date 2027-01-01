@@ -54,14 +54,15 @@ impl Read {
             return Err(error!(
                 InvalidInput,
                 "the `cut` of {chonk} has changed since it was published, so its files are grouped \
-                 into other cut points ({}{}). Publish all of it at once, with `chonkstore publish \
+                 into other cut points ({}{}). Publish all of it at once, with `{} publish \
                  {chonk}`",
                 read.regrouped.first().map_or_default(String::as_str),
                 if read.regrouped.len() > 1 {
                     ", …"
                 } else {
                     ""
-                }
+                },
+                start.locations.names().command()
             ));
         }
         Ok(read)
@@ -90,7 +91,10 @@ impl Read {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        let listings = workspace.cache.listings(workspace.store, &asked)?;
+        let listings =
+            workspace
+                .cache
+                .listings(workspace.store, &asked, start.locations.names())?;
         let mut more = BTreeSet::new();
         for (cut_point, asked) in round.iter().zip(&asked) {
             let listing = listings

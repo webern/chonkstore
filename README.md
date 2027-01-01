@@ -121,6 +121,21 @@ crate, without a change to this repository: the crate implements the `Opener` tr
 and a program gives it to `Openers` when it opens the store. The README of `chonkstore-storage` has
 the steps.
 
+A program can have the library inside it under a command of its own, as `ourtool chonk fetch`. It
+says once what it is called, in the `Names` it gives its `Locations`: the command a person types,
+the environment variable that names another store, and what the record directory and the temp
+files of a chonk tree are called. Messages then name that command and that variable, and a
+worktree keeps the names it has on disk.
+
+```rust
+use chonkstore::{Locations, Names, Openers, repo_root};
+
+let names = Names::new("ourtool chonk", "OURTOOL_CHONK_STORE")?;
+let locations = Locations::default().with_names(names);
+// The store `OURTOOL_CHONK_STORE` names, or the one in the settings of the repository.
+let store = Openers::default().open(&repo_root()?, &locations)?;
+```
+
 ## Documentation
 
 - [The chonkstore of a project](docs/chonkstore.md): descriptions, the bucket, access, backups and

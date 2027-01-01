@@ -241,9 +241,10 @@ impl Planner<'_> {
             None => Ok(()),
             Some((cut_point, _)) => Err(error!(
                 InvalidInput,
-                "{chonk}/{cut_point} has moved in {} since it was fetched here. Run `chonkstore \
-                 fetch {chonk}/{cut_point}` first, then fetch it from {rev}",
+                "{chonk}/{cut_point} has moved in {} since it was fetched here. Run `{} fetch \
+                 {chonk}/{cut_point}` first, then fetch it from {rev}",
                 asked.lock_path,
+                asked.tree.names().command(),
                 chonk = asked.chonk
             )),
         }
@@ -443,7 +444,7 @@ impl Plan {
             (Some(file), Some(_)) if untouched => self.downloads.push(download(file)),
             (Some(_), Some(_)) if recorded.is_none() => self
                 .edits
-                .push((path, "a file chonkstore did not fetch is in its place")),
+                .push((path, "a file that was not fetched is in its place")),
             (Some(_), Some(_)) => self.edits.push((path, "it has local edits")),
         }
     }

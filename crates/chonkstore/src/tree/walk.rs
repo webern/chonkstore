@@ -7,9 +7,8 @@ use std::path::{Path, PathBuf};
 
 use unicode_normalization::UnicodeNormalization;
 
-use super::temp::TEMP_SUFFIX;
 use crate::error::{Result, error};
-use crate::model::ChonkPath;
+use crate::model::{ChonkPath, Names};
 
 /// A file found on disk by [`walk`].
 #[derive(Debug)]
@@ -27,20 +26,23 @@ pub struct Found {
 pub struct Walked {
     /// Every file that the ignore list does not name.
     pub files: Vec<Found>,
-    /// Temp files that chonkstore was writing, whose names end in [`TEMP_SUFFIX`]. One that no
-    /// chonkstore is still writing is left over from an interrupted run, and can be removed.
+    /// Temp files that a fetch or a publish was writing, whose names end in the temp suffix of
+    /// the program. One that nothing is still writing is left over from an interrupted run, and
+    /// can be removed.
     pub temps: Vec<PathBuf>,
 }
 
-/// Every file below `dir` that `ignore` does not name, and every temp file of chonkstore's.
+/// Every file below `dir` that `ignore` does not name, and every temp file, apart from each other.
 ///
 /// `ignore` holds file names in Unicode NFC, as a description's `ignore` list does. Empty
-/// directories are not stored, and so are not reported.
+/// directories are not stored, and so are not reported. A temp file is one whose name ends in the
+/// temp suffix of `names`, the names the program goes by: a download in progress is not one of
+/// the files of the chonk.
 ///
 /// # Errors
 ///
 /// Fails with [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) if it finds a symbolic
-/// link, wherever it points, because the chonkstore stores files and nothing else. Anything else
+/// link, wherever it points, because a chonk holds files and nothing else. Anything else
 /// that is neither a file nor a directory is refused in the same way, and so is a file whose path
 /// [`ChonkPath::from_relative`] refuses.
 ///
@@ -48,10 +50,11 @@ pub struct Walked {
 /// metadata cannot be read.
 ///
 /// The paths in the messages are relative to `dir`; the caller says what `dir` is.
-pub fn walk(dir: &Path, ignore: &BTreeSet<String>) -> Result<Walked> {
+pub fn walk(dir: &Path, ignore: &BTreeSet<String>, names: &Names) -> Result<Walked> {
     let mut walker = Walker {
         dir,
         ignore,
+        names,
         pending: vec![PathBuf::new()],
         walked: Walked::default(),
     };
@@ -67,6 +70,8 @@ struct Walker<'a> {
     dir: &'a Path,
     /// The file names to pass over.
     ignore: &'a BTreeSet<String>,
+    /// The names the program goes by, which say how the name of a temp file ends.
+    names: &'a Names,
     /// The directories found and not yet read, relative to `dir`.
     pending: Vec<PathBuf>,
     /// What has been found so far.
@@ -102,7 +107,7 @@ impl Walker<'_> {
         if kind.is_symlink() {
             return Err(error!(
                 InvalidInput,
-                "{} is a symbolic link, which the chonkstore refuses to store",
+                "{} is a symbolic link, which cannot be stored",
                 child.display()
             ));
         }
@@ -126,10 +131,7 @@ impl Walker<'_> {
         // The ignore list is checked against the bare name before the path rules, so that a name
         // the rules refuse, such as Finder's `Icon\r`, can be ignored.
         let name: Option<String> = entry.file_name().to_str().map(|name| name.nfc().collect());
-        if name
-            .as_ref()
-            .is_some_and(|name| name.ends_with(TEMP_SUFFIX))
-        {
+        if name.as_ref().is_some_and(|name| self.names.is_temp(name)) {
             self.walked.temps.push(entry.path());
         } else if !name.is_some_and(|name| self.ignore.contains(&name)) {
             self.walked.files.push(Found {
@@ -156,7 +158,7 @@ fn shown(relative: &Path) -> String {
 /// trusts the local index for the files it recorded.
 #[cfg(test)]
 pub(crate) fn scan(dir: &Path, ignore: &BTreeSet<String>) -> Result<crate::model::FileSet> {
-    let found = walk(dir, ignore)?.files;
+    let found = walk(dir, ignore, &Names::default())?.files;
     let disk_paths: Vec<PathBuf> = found.iter().map(|found| found.disk.clone()).collect();
     let entries = crate::model::hash_files::<()>(&disk_paths);
     let files = found
@@ -178,8 +180,7 @@ mod test {
     use anyhow::Result;
 
     use super::{scan, walk};
-    use crate::model::{ChonkPath, FileEntry, FileSet};
-    use crate::tree::TEMP_SUFFIX;
+    use crate::model::{ChonkPath, FileEntry, FileSet, Names};
 
     fn entry(bytes: &[u8]) -> FileEntry {
         FileEntry::of_bytes(bytes)
@@ -228,12 +229,20 @@ mod test {
     fn walking_reports_temp_files_apart_from_the_files() -> Result<()> {
         let dir = tempfile::tempdir()?;
         fs::write(dir.path().join("a.jpg"), b"a")?;
-        let temp = dir.path().join(format!(".a.jpg.123-0{TEMP_SUFFIX}"));
+        let temp = dir.path().join(".a.jpg.123-0.chonkstore-part");
         fs::write(&temp, b"partial")?;
-        let walked = walk(dir.path(), &BTreeSet::new())?;
+        let walked = walk(dir.path(), &BTreeSet::new(), &Names::default())?;
         let paths: Vec<&str> = walked.files.iter().map(|f| f.path.as_str()).collect();
         assert_eq!(paths, ["a.jpg"]);
-        assert_eq!(walked.temps, [temp]);
+        assert_eq!(walked.temps, std::slice::from_ref(&temp));
+
+        // A program with another temp suffix takes that file for one of the chonk.
+        let names = Names::default().with_temp_suffix(".ourtool-part")?;
+        let ours = dir.path().join(".a.jpg.123-0.ourtool-part");
+        fs::write(&ours, b"partial")?;
+        let walked = walk(dir.path(), &BTreeSet::new(), &names)?;
+        assert_eq!(walked.files.len(), 2);
+        assert_eq!(walked.temps, [ours]);
         Ok(())
     }
 
@@ -243,14 +252,14 @@ mod test {
         let dir = tempfile::tempdir()?;
         fs::write(dir.path().join("real"), b"x")?;
         std::os::unix::fs::symlink("real", dir.path().join("link"))?;
-        let error = walk(dir.path(), &BTreeSet::new()).err();
+        let error = walk(dir.path(), &BTreeSet::new(), &Names::default()).err();
         let message = error.map_or_default(|error| error.to_string());
         assert!(message.contains("link is a symbolic link"), "{message}");
 
         let dir = tempfile::tempdir()?;
         fs::create_dir(dir.path().join("real"))?;
         std::os::unix::fs::symlink("real", dir.path().join("linked dir"))?;
-        assert!(walk(dir.path(), &BTreeSet::new()).is_err());
+        assert!(walk(dir.path(), &BTreeSet::new(), &Names::default()).is_err());
         Ok(())
     }
 }

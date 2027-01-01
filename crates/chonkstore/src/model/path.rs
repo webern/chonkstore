@@ -39,21 +39,18 @@ impl ChonkPath {
     pub fn new(text: &str) -> Result<Self> {
         let normalized: String = text.nfc().collect();
         if normalized.is_empty() {
-            return Err(error!(
-                InvalidInput,
-                "a path in the chonkstore cannot be empty"
-            ));
+            return Err(error!(InvalidInput, "a path cannot be empty"));
         }
         if let Some(bad) = normalized.chars().find(|c| c.is_control()) {
             return Err(error!(
                 InvalidInput,
-                "{text:?} contains the control character {bad:?}, which the chonkstore refuses"
+                "{text:?} contains the control character {bad:?}, which a path may not have"
             ));
         }
         if normalized.starts_with('/') {
             return Err(error!(
                 InvalidInput,
-                "{text:?} is absolute; a path in the chonkstore is relative"
+                "{text:?} is absolute; it must be relative"
             ));
         }
         for component in normalized.split('/') {
@@ -68,7 +65,7 @@ impl ChonkPath {
                 "." | ".." => {
                     return Err(error!(
                         InvalidInput,
-                        "{text:?} has a `{component}` component, which the chonkstore refuses"
+                        "{text:?} has a `{component}` component, which a path may not have"
                     ));
                 }
                 _ => {}
