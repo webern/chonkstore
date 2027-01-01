@@ -103,8 +103,12 @@ does not change:
   left. The provider keeps the token and asks for a new one when it is about to expire or the
   service refuses it. `Gcloud` is the short example, and `SignIn` the long one.
 - A way to send requests: implement `Transport`, which sends a batch of HTTP requests and gives an
-  answer for each. It does not know which service it is talking to. `Curl` and `Https` are the two
-  examples.
+  `Answer` for each, made with `Answer::new` from the HTTP status. It does not know which service
+  it is talking to. `Curl` and `Https` are the two examples.
+
+The types a provider and a transport pass between them can be added to: `Action`, `Operation` and
+`Answer` are marked `#[non_exhaustive]`. So a `match` on an `Action` or an `Operation` has an arm
+for the ones it does not know, which gives an error, and an `Answer` is read by its fields.
 
 The tests of a provider run against a transport that the test writes, which answers from memory, so
 they need no network. A new provider is tested the same way.

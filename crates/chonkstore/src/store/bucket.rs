@@ -423,8 +423,8 @@ mod test {
 
     use anyhow::{Context, Result};
     use chonkstore_storage::{
-        Action, Bucket, BucketAddress, BucketLocation, BucketRoot, Crc32c, Error, ErrorKind,
-        GoogleCloudStorage, RUN, Request, Scheme, Token, TokenSource, Transport,
+        Action, Answer, Bucket, BucketAddress, BucketLocation, BucketRoot, Crc32c, Error,
+        ErrorKind, GoogleCloudStorage, RUN, Request, Scheme, Token, TokenSource, Transport,
     };
 
     use super::{Advice, BucketStore};
@@ -466,7 +466,7 @@ mod test {
     }
 
     impl<F: Fn(&str, &str) -> (u16, String)> Transport for Fake<F> {
-        fn send(&self, requests: &[Request]) -> Result<Vec<Result<u16, Error>>, Error> {
+        fn send(&self, requests: &[Request]) -> Result<Vec<Result<Answer, Error>>, Error> {
             self.sent.borrow_mut().push(requests.to_vec());
             requests
                 .iter()
@@ -479,7 +479,7 @@ mod test {
                         fs::write(into, body)
                             .map_err(|error| Error::new(ErrorKind::Failed, error.to_string()))?;
                     }
-                    Ok(Ok(status))
+                    Ok(Ok(Answer::new(status)))
                 })
                 .collect()
         }

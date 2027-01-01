@@ -12,7 +12,7 @@ use ureq::tls::TlsConfig;
 use ureq::typestate::AgentScope;
 use ureq::{Agent, RequestBuilder};
 
-use super::{Action, Request, Transport};
+use super::{Action, Answer, Request, Transport};
 use crate::error::{Error, ErrorKind, Result, error};
 
 /// How long looking up the server's name may take, and then how long connecting to it may.
@@ -57,7 +57,7 @@ impl Default for Https {
 }
 
 impl Transport for Https {
-    fn send(&self, requests: &[Request]) -> Result<Vec<Result<u16>>> {
+    fn send(&self, requests: &[Request]) -> Result<Vec<Result<Answer>>> {
         Ok(requests
             .iter()
             .map(|request| {
@@ -77,8 +77,8 @@ impl Transport for Https {
 }
 
 impl Https {
-    /// Sends `request`, and gives the status it was answered with.
-    fn once(&self, request: &Request) -> Result<u16, Failure> {
+    /// Sends `request`, and gives how it was answered.
+    fn once(&self, request: &Request) -> Result<Answer, Failure> {
         let url = &request.url;
         let answer = match &request.action {
             Action::Head => with_headers(self.agent.head(url), request).call(),
@@ -94,7 +94,7 @@ impl Https {
         if let Action::Get { into } = &request.action {
             write_body(answer.into_body().into_reader(), into)?;
         }
-        Ok(status)
+        Ok(Answer::new(status))
     }
 }
 
@@ -222,7 +222,7 @@ pub(crate) mod test {
 
     use super::{Https, config};
     use crate::error::{ErrorKind, Result};
-    use crate::transport::{Action, Header, Request, Transport};
+    use crate::transport::{Action, Answer, Header, Request, Transport};
 
     /// A server on this machine that answers each connection with the next of `answers`, byte for
     /// byte, and closes it. An empty answer is a connection lost before the server said anything.
@@ -288,10 +288,11 @@ pub(crate) mod test {
         request(url, Action::Get { into })
     }
 
-    fn only(sent: Result<Vec<Result<u16>>>) -> Result<u16, ErrorKind> {
+    fn only(sent: Result<Vec<Result<Answer>>>) -> Result<u16, ErrorKind> {
         let mut answers = sent.unwrap();
         assert_eq!(answers.len(), 1);
-        answers.remove(0).map_err(|error| error.kind())
+        let answer = answers.remove(0).map_err(|error| error.kind())?;
+        Ok(answer.status)
     }
 
     /// Each action is the request it says it is, with the headers it was given, and every status is
@@ -317,7 +318,7 @@ pub(crate) mod test {
             ])
             .unwrap()
             .into_iter()
-            .map(Result::unwrap)
+            .map(|answer| answer.unwrap().status)
             .collect();
         assert_eq!(answers, [302, 412, 404]);
         assert_eq!(fs::read(&into).unwrap(), b"<Error/>");
