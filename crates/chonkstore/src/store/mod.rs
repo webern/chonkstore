@@ -13,7 +13,7 @@
 //! and a program that reaches a storage service this crate does not know gives [`Openers`] an
 //! opener for it. What the settings say beyond the address, in the table named for the scheme,
 //! is handed to the opener as [`ProviderSettings`]. A program can also build a [`BucketStore`]
-//! itself, from the provider and the transport it brings.
+//! itself, from the provider and the transport it brings, or from a bucket of its own making.
 
 mod bucket;
 mod check;

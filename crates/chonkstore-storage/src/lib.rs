@@ -41,6 +41,11 @@
 //! # }
 //! ```
 //!
+//! A caller that should not know how its bucket is reached is written against [`Objects`], the
+//! trait of what a bucket does. A [`Bucket`] is one, and a storage service whose operations are
+//! not one HTTP request each implements the trait itself, without a [`Provider`] or a
+//! [`Transport`].
+//!
 //! A scheme is any text of the right shape, so a provider written in another crate brings a
 //! scheme of its own, and an address of that scheme is read as any other is. What follows the
 //! scheme, the [`BucketLocation`], is checked by the provider, so each service has its own rules
@@ -58,6 +63,7 @@ mod crc32c;
 mod error;
 mod google;
 mod name;
+mod objects;
 mod provider;
 mod token;
 mod transport;
@@ -71,6 +77,7 @@ pub use self::google::{BucketName, Gcloud, GoogleCloudStorage};
 #[cfg(feature = "https")]
 pub use self::google::{ClientId, Keep, SignIn, SignInRequest};
 pub use self::name::{InvalidName, ObjectName};
+pub use self::objects::Objects;
 pub use self::provider::{Listed, Operation, Page, PageToken, Provider, Uploaded};
 pub use self::token::{Token, TokenSource};
 #[cfg(feature = "https")]

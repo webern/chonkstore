@@ -1,5 +1,5 @@
-//! The store as a bucket of a cloud storage service, reached through the `chonkstore-storage`
-//! crate, which signs in, sends the requests and says what each answer means.
+//! The store as a bucket of a storage service, reached through the `chonkstore-storage` crate,
+//! which signs in, sends the requests and says what each answer means.
 //!
 //! What is here is the use chonkstore makes of the bucket: which objects it asks for, and the
 //! checking of what comes back.
@@ -10,8 +10,7 @@ use std::fs;
 use std::path::Path;
 
 use chonkstore_storage::{
-    self as storage, Bucket, Listed, ObjectName, Page, PageRequest, Provider, RUN, Transport,
-    UploadCheck,
+    self as storage, Listed, ObjectName, Objects, Page, PageRequest, RUN, UploadCheck,
 };
 
 use super::{Checked, Download, Store, Stored, TransferError, Upload, Uploaded, place_all};
@@ -22,7 +21,13 @@ use crate::model::{Key, Kind, Prefix, Sha256Hash};
 /// Listing gives about a thousand names a request.
 const MOST_HEADS: usize = 100;
 
-/// The store in a bucket that the provider `P` speaks to, reached over the transport `X`.
+/// The store in the bucket `B`, which is anything that does what a bucket does with objects by
+/// name: a [`Bucket`](storage::Bucket) built from a provider and a transport, or another
+/// [`Objects`] that reaches its storage service some other way.
+///
+/// The bucket holds objects by name and knows nothing of chonkstore. What is here is the use
+/// chonkstore makes of it: the names of the keys, asking about many keys at once, and the
+/// checking of every download before it is placed.
 ///
 /// When the address of the bucket has a root, every name the store reads, writes and lists is
 /// under it, as `<root>/objects/sha256/...`, and nothing outside it is touched.
@@ -30,10 +35,11 @@ const MOST_HEADS: usize = 100;
 /// The bucket refuses an upload whose object exists already, which is success here because the
 /// same name means the same bytes. It also refuses bytes that do not have the checksum the upload
 /// carries, so a file that changed after it was hashed is not stored under the wrong name. Which
-/// checksum that is, the provider of the bucket says.
+/// checksum that is, the bucket says.
 ///
-/// The bucket deals with an expired sign-in itself, as the [`Store`] trait asks: it has its
-/// provider renew the sign-in and sends the transfer again once.
+/// The bucket deals with an expired sign-in itself, as the [`Store`] trait asks. A
+/// [`Bucket`](storage::Bucket) has its provider renew the sign-in and sends the transfer again
+/// once.
 ///
 /// # Examples
 ///
@@ -51,8 +57,8 @@ const MOST_HEADS: usize = 100;
 /// # Ok(())
 /// # }
 /// ```
-pub struct BucketStore<P: Provider, X> {
-    bucket: Bucket<P, X>,
+pub struct BucketStore<B> {
+    bucket: B,
     advice: Advice,
 }
 
@@ -118,10 +124,10 @@ fn set<T>(outcomes: &mut [T], place: usize, outcome: T) {
     }
 }
 
-impl<P: Provider, X: Transport> BucketStore<P, X> {
-    /// The store in `bucket`, which the caller built from the provider and the transport it
-    /// chose.
-    pub fn new(bucket: Bucket<P, X>) -> Self {
+impl<B: Objects> BucketStore<B> {
+    /// The store in `bucket`, which the caller built: from the provider and the transport it
+    /// chose, or as an [`Objects`] of its own.
+    pub fn new(bucket: B) -> Self {
         Self {
             bucket,
             advice: Advice::default(),
@@ -300,7 +306,7 @@ fn stored(kind: Kind, listed: &Listed) -> Option<Stored> {
     })
 }
 
-impl<P: Provider, X: Transport> Store for BucketStore<P, X> {
+impl<B: Objects> Store for BucketStore<B> {
     /// The address of the bucket: `gs://<bucket>`, or `gs://<bucket>/<root>` for a store under a
     /// root.
     fn identity(&self) -> String {
@@ -367,7 +373,7 @@ impl<P: Provider, X: Transport> Store for BucketStore<P, X> {
         Ok(outcomes)
     }
 
-    /// The checksum the provider of the bucket says its storage service verifies.
+    /// The checksum the bucket says its storage service verifies.
     fn upload_check(&self) -> UploadCheck {
         self.bucket.upload_check()
     }
@@ -490,7 +496,7 @@ mod test {
     /// A store in the bucket `example-bucket` whose requests `answer` answers, with the count of
     /// the tokens it has asked for and the batches it has sent.
     struct Faked<F> {
-        store: BucketStore<GoogleCloudStorage<Counter>, Fake<F>>,
+        store: BucketStore<Bucket<GoogleCloudStorage<Counter>, Fake<F>>>,
         tokens_given: Rc<Cell<u32>>,
         sent: Sent,
     }

@@ -31,7 +31,9 @@
 //! builds the store for one scheme, and a program that has a storage service of its own, or its
 //! own way to sign in or to send requests, gives [`Openers`] an opener for it. The opener builds
 //! a [`BucketStore`] from the provider and the transport it brings, which are traits of the
-//! [`storage`] crate.
+//! [`storage`] crate. A storage service whose operations are not one HTTP request each is a
+//! bucket of its own making, an [`Objects`](storage::Objects), and a [`BucketStore`] is built
+//! from that as well.
 //!
 //! On top of the store:
 //!
@@ -134,9 +136,10 @@ mod survey;
 mod tests;
 mod tree;
 
-/// The crate that reaches a bucket: the [`Provider`](storage::Provider),
-/// [`Transport`](storage::Transport) and [`TokenSource`](storage::TokenSource) traits that a
-/// [`BucketStore`] is built from, and the ones it has.
+/// The crate that reaches a bucket: the [`Objects`](storage::Objects) trait that a
+/// [`BucketStore`] is built over, the [`Provider`](storage::Provider),
+/// [`Transport`](storage::Transport) and [`TokenSource`](storage::TokenSource) traits that its
+/// [`Bucket`](storage::Bucket) is built from, and the ones it has.
 pub use chonkstore_storage as storage;
 pub use chonkstore_storage::{BucketAddress, Digest, Scheme, UploadCheck};
 
