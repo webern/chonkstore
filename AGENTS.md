@@ -10,23 +10,45 @@ library and a command for any project with such data, such as training corpora.
 
 ```
 chonkstore/
-  AGENTS.md            <- you are here
-  Makefile             <- every build, test and check; `make help` lists the targets
-  Cargo.toml           <- the workspace: shared dependency versions and lints
-  crates/              <- the crates of the workspace
-  clippy.toml          <- settings for the lints Cargo.toml turns on
-  rustfmt.toml         <- how rustfmt formats the Rust
-  sgconfig.yml         <- where ast-grep finds the custom lints
-  lints/               <- those lints, one rule a file, and the test cases of each
-  deny.toml            <- what cargo-deny allows of the dependencies
-  .typos.toml          <- what the spell check leaves alone
-  .agents/deslag.toml  <- which prose deslag lints, and its limits
-  tomlfmt.toml         <- how cargo-sort formats every Cargo.toml
-  scripts/             <- build, lint and utility scripts
-  docs/design/         <- design docs
-  .agents/skills/      <- agent skills, the source of truth; every name starts with chonkstore-
-  .claude/skills       <- symlink to .agents/skills
+  AGENTS.md                  <- you are here
+  README.md                  <- what chonkstore is, and how to install and use it
+  Makefile                   <- every build, test and check; `make help` lists the targets
+  Cargo.toml                 <- the workspace: shared dependency versions and lints
+  crates/chonkstore/         <- the library and the `chonkstore` command
+  crates/chonkstore-storage/ <- the library that reaches a bucket
+  clippy.toml                <- settings for the lints Cargo.toml turns on
+  rustfmt.toml               <- how rustfmt formats the Rust
+  sgconfig.yml               <- where ast-grep finds the custom lints
+  lints/                     <- those lints, one rule a file, and the test cases of each
+  deny.toml                  <- what cargo-deny allows of the dependencies
+  .typos.toml                <- what the spell check leaves alone
+  .agents/deslag.toml        <- which prose deslag lints, and its limits
+  tomlfmt.toml               <- how cargo-sort formats every Cargo.toml
+  scripts/                   <- build, lint and utility scripts
+  docs/chonkstore.md         <- looking after a store: the bucket, access, backups
+  docs/design/               <- design docs
+  .agents/skills/            <- agent skills, the source of truth; names start with chonkstore-
+  .claude/skills             <- symlink to .agents/skills
 ```
+
+## The crates
+
+`crates/chonkstore/src/` has a directory for each layer, and each uses only the ones before it:
+
+- `model/`: chonks, cut points, listings, lock files and descriptions. It does not read a disk, a
+  store or git.
+- `tree/`: the chonk tree of a worktree, and the local index of each chonk.
+- `store/`: the `Store` trait, the store in a bucket and the store in a directory, and `store.toml`.
+- `cache/`: the cache of the listings read from a store.
+- `repo/`: the lock files of the working tree or of a commit, read through git.
+- `survey/`: what publishing a chonk would do.
+- `commands/`: `ls`, `status`, `fetch`, `publish`, `drop`, `check` and `backup` as functions that
+  return a report. They do not print.
+- `cli/` and `main.rs`: the command. Its arguments, its help texts and all printing are here, and
+  are not part of the library.
+
+`crates/chonkstore-storage/` has the `Provider`, `TokenSource` and `Transport` traits and the ones
+that implement them. Its README says how to add one.
 
 ## Build
 

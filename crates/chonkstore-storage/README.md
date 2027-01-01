@@ -44,9 +44,31 @@ wants, and says what each answer means. The bucket sends a batch in runs, and wh
 the service did not accept who was asking, has the provider renew its sign-in and sends that request
 once more. The transport knows nothing of any storage service.
 
-To add a storage service, implement `Provider` for it, and add its scheme to `Scheme`. Its
-provider decides how requests are authorized, so a service that signs each request with a key fits
-as well as one that takes a token.
+## Adding a provider, a token source or a transport
+
+Each of the three is a trait, and a new one is a new type that implements it. The rest of the crate
+does not change.
+
+- A storage service: implement `Provider` for it, and add its scheme to `Scheme`. Its provider
+  decides how requests are authorized, so a service that signs each request with a key fits as well
+  as one that takes a token. `src/google/` is the one to read first.
+- A way to sign in: implement `TokenSource`, which gives an access token and says how long it has
+  left. The provider keeps the token and asks for a new one when it is about to expire or the
+  service refuses it. `Gcloud` is the short example, and `SignIn` the long one.
+- A way to send requests: implement `Transport`, which sends a batch of HTTP requests and gives an
+  answer for each. It does not know which service it is talking to. `Curl` and `Https` are the two
+  examples.
+
+The tests of a provider run against a transport that the test writes, which answers from memory, so
+they need no network. A new provider is tested the same way.
+
+The `chonkstore` command chooses among them in one function, `open_bucket` in
+`crates/chonkstore/src/store/open.rs`. It builds the provider for the scheme of the address, with
+`Gcloud` and `Curl`. A new scheme gets an arm there. `TokenSource` and `Transport` are implemented
+for a box, so a program can choose which to use when it runs.
+
+A program with its own needs does not go through that function. It builds a `Bucket` from the
+provider and the transport it brings, and hands it to `BucketStore::new` of the `chonkstore` crate.
 
 ## Signing in from an app
 
