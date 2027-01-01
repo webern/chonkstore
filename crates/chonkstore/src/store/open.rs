@@ -1,15 +1,13 @@
 //! Choosing the store a program uses, and opening it.
 
-use std::env;
 use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use chonkstore_storage::{Bucket, BucketAddress, Curl, Gcloud, GoogleCloudStorage, Scheme};
+use chonkstore_storage::BucketAddress;
 
 use super::Store;
-use super::bucket::{Advice, BucketStore};
-use super::local::LocalStore;
+use super::opener::Openers;
 use super::settings::{STORE_ENV, Settings};
 use crate::error::{Error, ErrorKind, Result, error};
 use crate::model::Locations;
@@ -19,15 +17,17 @@ use crate::model::Locations;
 /// It displays as the path of the directory or the address of the bucket.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StoreAddress {
-    /// A directory laid out as a bucket is, for a [`LocalStore`].
+    /// A directory laid out as a bucket is, for a [`LocalStore`](super::LocalStore).
     Directory(PathBuf),
-    /// A bucket, and the root in it when the store is not at the top, for a [`BucketStore`].
+    /// A bucket, and the root in it when the store is not at the top. Its scheme says which
+    /// storage service it is in, and so which [`Opener`](super::Opener) builds its store.
     Bucket(BucketAddress),
 }
 
 impl StoreAddress {
     /// Reads text that names a store. Text with `://` in it is the address of a bucket, and any
-    /// other text is the path of a directory. Whether the directory exists is not checked here.
+    /// other text is the path of a directory. Whether the directory exists is not checked here,
+    /// and neither is whether anything opens a bucket of that scheme.
     ///
     /// # Errors
     ///
@@ -104,61 +104,35 @@ impl fmt::Display for StoreAddress {
 
 /// Opens the store that the `chonkstore` command uses in the repository at `repo`: what the
 /// environment variable [`STORE_ENV`] names when it is set, and otherwise the bucket in the
-/// settings file of the repository. It is [`StoreAddress::choose`], then [`open_address`].
+/// settings file of the repository.
+///
+/// It is [`Openers::open`] of the default set of openers, which reaches a `gs://` bucket with
+/// [`GcloudOpener`](super::GcloudOpener). A program that reaches another storage service, or
+/// reaches `gs://` another way, calls [`Openers::open`] of a set of its own.
 ///
 /// # Errors
 ///
-/// Fails as [`StoreAddress::choose`] and [`open_address`] do.
+/// Fails as [`Openers::open`] does.
 pub fn open(repo: &Path, locations: &Locations) -> Result<Box<dyn Store>> {
-    open_address(StoreAddress::choose(
-        env::var_os(STORE_ENV),
-        repo,
-        locations,
-    )?)
+    Openers::default().open(repo, locations)
 }
 
 /// Opens the store at `address` the way the `chonkstore` command reaches it.
 ///
-/// A directory is a [`LocalStore`]. A bucket is a [`BucketStore`], whose provider is chosen by
-/// the scheme of the address. A `gs://` bucket is Google Cloud Storage, signed in to by the
-/// Google Cloud CLI.
+/// A directory is a [`LocalStore`](super::LocalStore). A bucket is opened by the opener for the
+/// scheme of its address in the default set of openers, which has
+/// [`GcloudOpener`](super::GcloudOpener) for `gs://`: Google Cloud Storage, signed in to by the
+/// Google Cloud CLI, with every request sent by the `curl` program.
 ///
-/// Every request is sent by the `curl` program.
-///
-/// A program that reaches its bucket another way, with its own sign-in or without running
-/// programs, builds its [`BucketStore`] itself.
+/// It is [`Openers::open_address`] of that set. A program that reaches another storage service,
+/// or reaches its bucket another way, calls [`Openers::open_address`] of a set of its own, or
+/// builds its [`BucketStore`](super::BucketStore) itself.
 ///
 /// # Errors
 ///
-/// Fails with [`ErrorKind::Bug`] if the provider chosen for a scheme does not take addresses of
-/// that scheme. Nothing is asked of the store here, so a bucket that cannot be reached, or a
-/// person who is not signed in, is the error of the first operation.
+/// Fails as [`Openers::open_address`] does.
 pub fn open_address(address: StoreAddress) -> Result<Box<dyn Store>> {
-    match address {
-        StoreAddress::Directory(dir) => Ok(Box::new(LocalStore::new(dir))),
-        StoreAddress::Bucket(address) => open_bucket(address),
-    }
-}
-
-/// Opens the bucket at `address`. This is the one place that says which provider, which token
-/// source and which transport the `chonkstore` command uses.
-///
-/// To add a storage service, give its scheme an arm here that builds its provider. To offer
-/// another token source or transport, choose it here, by a setting or by what the machine has:
-/// `TokenSource` and `Transport` are implemented for a box, so the choice can be made when the
-/// program runs.
-fn open_bucket(address: BucketAddress) -> Result<Box<dyn Store>> {
-    let transport = Curl;
-    let mismatched = |e: chonkstore_storage::Error| error!(Bug, source = e, "opening the store");
-    match address.scheme {
-        Scheme::Gs => {
-            let provider = GoogleCloudStorage::new(Gcloud);
-            let bucket = Bucket::new(address, provider, transport).map_err(mismatched)?;
-            Ok(Box::new(
-                BucketStore::new(bucket).with_advice(Advice::gcloud()),
-            ))
-        }
-    }
+    Openers::default().open_address(address)
 }
 
 #[cfg(test)]
@@ -211,7 +185,7 @@ mod test {
             "gs://example-bucket/tmp/",
             "gs://example-bucket//tmp",
             "gs://example-bucket/../x",
-            "s4://example-bucket",
+            "GS://example-bucket",
         ] {
             let error = choose(Some(bad.into())).err();
             let message = error.context(format!("{bad} was accepted"))?.to_string();

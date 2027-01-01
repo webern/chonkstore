@@ -44,7 +44,8 @@ pub const SETTINGS_FILE: &str = "store.toml";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
     /// The bucket the store is in, and the root in it when the store is not at the top. Its
-    /// scheme says which storage service the bucket is in.
+    /// scheme says which storage service the bucket is in, and may be one that nothing in the
+    /// program opens: [`Openers`](super::Openers) reports that when the store is opened.
     pub store: BucketAddress,
 }
 
@@ -137,7 +138,12 @@ mod test {
 
     #[test]
     fn the_settings_name_the_store_by_address() -> Result<()> {
-        for address in ["gs://example-bucket", "gs://example-bucket/chonks/v1"] {
+        // Whether anything opens a bucket of the scheme is not the business of the settings.
+        for address in [
+            "gs://example-bucket",
+            "gs://example-bucket/chonks/v1",
+            "s4://example-bucket",
+        ] {
             let settings = Settings::parse(&format!("# a comment\nstore = \"{address}\"\n"))?;
             let expected = BucketAddress::parse(address).context("not an address")??;
             assert_eq!(settings.store, expected);
@@ -146,7 +152,7 @@ mod test {
             "",
             "store = \"example-bucket\"\n",
             "store = \"/a/directory\"\n",
-            "store = \"s4://example-bucket\"\n",
+            "store = \"GS://example-bucket\"\n",
             "store = \"gs://a\"\n",
             "store = \"gs://example-bucket/root/\"\n",
             "store = 3\n",

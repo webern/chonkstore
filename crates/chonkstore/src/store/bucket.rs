@@ -498,7 +498,7 @@ mod test {
         Ok(Faked {
             store: BucketStore::new(Bucket::new(
                 BucketAddress {
-                    scheme: Scheme::Gs,
+                    scheme: Scheme::GS,
                     bucket: BucketName::new("example-bucket")?,
                     root: root.map(BucketRoot::new).transpose()?,
                 },

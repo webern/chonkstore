@@ -113,8 +113,13 @@ command, with examples.
 
 The `chonkstore` crate has a function for each command, which returns a report to read or print,
 and the types under them. Its documentation starts with an example. The
-[`chonkstore-storage`](crates/chonkstore-storage/README.md) crate reaches the bucket, and says how
-to add a storage service, a way to sign in or a way to send requests.
+[`chonkstore-storage`](crates/chonkstore-storage/README.md) crate reaches the bucket.
+
+The storage service of a store is chosen by the scheme of its address, and `gs://` is the one
+chonkstore comes with. Another service, a way to sign in or a way to send requests is added from any
+crate, without a change to this repository: the crate implements the `Opener` trait for its scheme,
+and a program gives it to `Openers` when it opens the store. The README of `chonkstore-storage` has
+the steps.
 
 ## Documentation
 

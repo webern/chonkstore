@@ -20,6 +20,11 @@ A store has three parts:
 - The `chonkstore` command, which moves data between the bucket and the chonk tree, `.chonks/` at
   the top of each worktree.
 
+The start of the address says which storage service the bucket is in. The `chonkstore` command
+opens `gs://`, which is Google Cloud Storage, and this document is about such a bucket. A program
+built on the library can
+[add another service](../crates/chonkstore-storage/README.md#having-chonkstore-use-it).
+
 ## Getting started on a machine
 
 1. Install the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) and sign in once with

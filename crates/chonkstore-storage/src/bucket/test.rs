@@ -77,7 +77,7 @@ fn header<'a>(request: &'a Request, name: &str) -> Option<&'a str> {
 /// The top of the bucket that the tests ask.
 fn address() -> Result<BucketAddress> {
     Ok(BucketAddress {
-        scheme: Scheme::Gs,
+        scheme: Scheme::GS,
         bucket: BucketName::new("example-bucket")?,
         root: None,
     })
@@ -510,6 +510,28 @@ fn a_transport_that_gives_too_few_answers() -> Result<()> {
     Ok(())
 }
 
+/// An address says which service its bucket is in, so a bucket is not built from an address of
+/// one service and the provider of another.
+#[test]
+fn a_bucket_refuses_an_address_of_another_scheme() -> Result<()> {
+    let elsewhere =
+        BucketAddress::parse("made-up://example-bucket").context("not an address")??;
+    let error = Bucket::new(
+        elsewhere,
+        GoogleCloudStorage::new(Counter::default()),
+        Short,
+    )
+    .err()
+    .context("the bucket was built")?;
+    assert_eq!(error.kind(), ErrorKind::Failed);
+    assert_eq!(
+        error.to_string(),
+        "made-up://example-bucket is not an address of the storage service this bucket was \
+         given, whose addresses start with `gs://`"
+    );
+    Ok(())
+}
+
 /// The provider of a made-up service that is unlike Cloud Storage. A request carries a key in a
 /// header of its own, the service answers 419 to a key it no longer accepts, and it answers an
 /// upload with 201 when it stored the bytes and 409 when the object was there.
@@ -521,7 +543,7 @@ struct Keyed {
 
 impl Provider for Keyed {
     fn scheme(&self) -> Scheme {
-        Scheme::Gs
+        Scheme::GS
     }
 
     fn requests(

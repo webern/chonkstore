@@ -8,13 +8,16 @@
 //! service, through the `chonkstore-storage` crate. [`LocalStore`] keeps them in a directory laid
 //! out the same way, which is what tests and backups use.
 //!
-//! A program that takes the store from its settings and its environment calls [`open`]. A program
-//! that has its own way to reach a bucket builds a [`BucketStore`] from the provider and the
+//! A program that takes the store from its settings and its environment calls [`open`], which
+//! chooses what reaches the bucket by the scheme of its address. Each scheme has an [`Opener`],
+//! and a program that reaches a storage service this crate does not know gives [`Openers`] an
+//! opener for it. A program can also build a [`BucketStore`] itself, from the provider and the
 //! transport it brings.
 
 mod bucket;
 mod local;
 mod open;
+mod opener;
 mod settings;
 mod transfer;
 
@@ -27,6 +30,7 @@ pub use bucket::{Advice, BucketStore};
 pub use chonkstore_storage::Uploaded;
 pub use local::LocalStore;
 pub use open::{StoreAddress, open, open_address};
+pub use opener::{GcloudOpener, Opener, Openers};
 pub use settings::{SETTINGS_FILE, STORE_ENV, Settings};
 pub(crate) use transfer::flush_all;
 pub use transfer::{Checked, Download, TransferError, Upload, place_all};
