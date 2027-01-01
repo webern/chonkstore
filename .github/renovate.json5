@@ -59,17 +59,6 @@
       datasourceTemplate: "crate",
       versioningTemplate: "semver",
     },
-    {
-      // rust-version in Cargo.toml is the minor version of the toolchain, 1.100 for 1.100.0, and
-      // moves with it.
-      customType: "regex",
-      managerFilePatterns: ["/^Cargo\\.toml$/"],
-      matchStrings: ["\nrust-version = \"(?<currentValue>[^\"]+)\""],
-      depNameTemplate: "rust",
-      datasourceTemplate: "rust-version",
-      extractVersionTemplate: "^(?<version>\\d+\\.\\d+)\\.\\d+$",
-      versioningTemplate: "loose",
-    },
   ],
 
   packageRules: [
@@ -100,11 +89,11 @@
       groupName: "build tools",
     },
 
-    // The toolchain, in rust-toolchain.toml and as rust-version in Cargo.toml. A new one can
-    // bring lints that fail CI, and then the pull request waits for a person.
+    // The toolchain the project builds with, in rust-toolchain.toml. A new one can bring lints
+    // that fail CI, and then the pull request waits for a person. rust-version in Cargo.toml is
+    // not this: it is the oldest Rust the crates build on, and nothing here moves it.
     {
-      matchDepNames: ["rust"],
-      matchManagers: ["rust-toolchain", "custom.regex"],
+      matchManagers: ["rust-toolchain"],
       groupName: "rust toolchain",
     },
 
