@@ -24,8 +24,11 @@
     minimumReleaseAgePackageManager: "7 days",
   },
 
-  // Renovate merges a pull request itself, on a later run, once every check on it has passed.
-  // GitHub's own auto-merge is not used: without a required check on main it can merge too soon.
+  // Every update merges itself when CI passes, major versions too, so that the repository keeps
+  // itself up to date with nobody watching. The one exception is in the rules below. Renovate
+  // does the merge, on a later run, once every check has passed. GitHub's own auto-merge is not
+  // used: without a required check on main it can merge too soon.
+  automerge: true,
   platformAutomerge: false,
   automergeStrategy: "squash",
 
@@ -34,15 +37,17 @@
   // actions. The second asks the OSV database about the crates the workspace names.
   vulnerabilityAlerts: {
     enabled: true,
-    automerge: true,
   },
   osvVulnerabilityAlerts: true,
 
   // The crates that Cargo.lock holds and no Cargo.toml names, in one pull request a week.
   lockFileMaintenance: {
     enabled: true,
-    automerge: true,
   },
+
+  // Who hears about an update that cannot merge itself. Renovate assigns a pull request only when
+  // its checks fail, or when it is one that waits for a person.
+  assignees: ["webern"],
 
   customManagers: [
     {
@@ -54,6 +59,17 @@
       datasourceTemplate: "crate",
       versioningTemplate: "semver",
     },
+    {
+      // rust-version in Cargo.toml is the minor version of the toolchain, 1.100 for 1.100.0, and
+      // moves with it.
+      customType: "regex",
+      managerFilePatterns: ["/^Cargo\\.toml$/"],
+      matchStrings: ["\nrust-version = \"(?<currentValue>[^\"]+)\""],
+      depNameTemplate: "rust",
+      datasourceTemplate: "rust-version",
+      extractVersionTemplate: "^(?<version>\\d+\\.\\d+)\\.\\d+$",
+      versioningTemplate: "loose",
+    },
   ],
 
   packageRules: [
@@ -63,31 +79,32 @@
       semanticCommitType: "chore",
     },
 
-    // The crates of the workspace: one pull request for the updates that should not break
-    // anything, merged when CI passes, and one for the major versions, left for a person.
+    // The crates of the workspace. The major versions come apart from the rest, so that one
+    // that breaks the build does not hold the others back.
     {
       matchManagers: ["cargo"],
-      matchUpdateTypes: ["minor", "patch"],
       groupName: "rust crates",
-      automerge: true,
-    },
-    {
-      matchManagers: ["cargo"],
-      matchUpdateTypes: ["major"],
-      groupName: "rust crates, major versions",
     },
 
     // The actions of the workflows. They run with the permissions of the release, so they wait
-    // longer. CI does not run the release workflow, so a major version is left for a person.
+    // longer.
     {
       matchManagers: ["github-actions"],
       groupName: "github actions",
       minimumReleaseAge: "14 days",
     },
     {
+      // The exception: a major version of an action that only the release workflow uses. CI does
+      // not run that workflow, so a green pull request says nothing, and a person decides.
       matchManagers: ["github-actions"],
-      matchUpdateTypes: ["minor", "patch", "digest", "pinDigest"],
-      automerge: true,
+      matchUpdateTypes: ["major"],
+      matchPackageNames: [
+        "actions/download-artifact",
+        "actions/upload-artifact",
+        "rust-lang/crates-io-auth-action",
+      ],
+      groupName: "github actions of the release",
+      automerge: false,
     },
 
     // The tools the Makefile installs, which `make ci` runs.
@@ -95,20 +112,13 @@
       matchManagers: ["custom.regex"],
       groupName: "build tools",
     },
-    {
-      matchManagers: ["custom.regex"],
-      matchUpdateTypes: ["minor", "patch"],
-      automerge: true,
-    },
 
-    // The toolchain is changed by a person, because rust-version moves with it.
+    // The toolchain, in rust-toolchain.toml and as rust-version in Cargo.toml. A new one can
+    // bring lints that fail CI, and then the pull request waits for a person.
     {
-      matchManagers: ["rust-toolchain"],
+      matchDepNames: ["rust"],
+      matchManagers: ["rust-toolchain", "custom.regex"],
       groupName: "rust toolchain",
-      automerge: false,
-      prBodyNotes: [
-        "Change `rust-version` in `Cargo.toml` with this: it is the minor version of the toolchain.",
-      ],
     },
   ],
 }
