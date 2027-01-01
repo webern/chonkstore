@@ -44,6 +44,7 @@ is built from a token source.
 | Trait         | What it does                          | What the crate has                                 |
 |---------------|---------------------------------------|----------------------------------------------------|
 | `Objects`     | does what a bucket does, by name      | `Bucket`, built from a provider and a transport    |
+|               |                                       | `Local`, a bucket in a directory, for tests        |
 | `Provider`    | speaks the API of one storage service | `GoogleCloudStorage`, for `gs://`                  |
 | `Transport`   | sends HTTP requests                   | `Curl`, which runs the `curl` program              |
 |               |                                       | `Https`, which sends from Rust                     |
@@ -122,9 +123,9 @@ for its service that the test writes.
 The `chonkstore` crate chooses what reaches a bucket by the scheme of its address. Its `Opener`
 trait has two methods: `scheme`, which says which addresses an opener takes, and `open`, which
 builds the store for one address and the settings that go with it. `Openers` is the set a program
-chooses from. The default set has
-`GcloudOpener`, which opens `gs://` with `GoogleCloudStorage`, `Gcloud` and `Curl`, and is what the
-`chonkstore` command uses.
+chooses from. The default set is what the `chonkstore` command uses. It has `GcloudOpener`, which
+opens `gs://` with `GoogleCloudStorage`, `Gcloud` and `Curl`, and `LocalOpener`, which opens
+`local://` as a `Local`.
 
 So a provider in another crate reaches chonkstore in three steps, none of which changes this
 repository:
@@ -221,6 +222,46 @@ second time.
 is among them. So the feature `https` also compiles the trace level out of `log`. That holds for the
 whole program: with `https` on, no crate in it can write a trace line through `log`. The other
 levels of `log` work as before, and so does all of `tracing`.
+
+## A bucket in a directory, for tests
+
+`Local` is an `Objects` that keeps its objects as files, at an address that starts with
+`local://`. It is for the tests of this crate and of the programs that use it. It does not need a
+network or a sign-in, and the code under test runs as it does against a storage service.
+
+It is built from an address and a directory. The bucket at `local://<name>` is the subdirectory
+`<name>` of that directory, and an object is the file at its whole name below it, the root of the
+address included. So a test reads what was uploaded with `std::fs`, or puts a file there.
+
+```rust
+use chonkstore_storage::{BucketAddress, Local};
+
+let dir = tempfile::tempdir()?;
+let address = BucketAddress::parse("local://example-bucket/tmp/run-1").ok_or("not a bucket")??;
+let bucket = Local::new(address, dir.path())?;
+```
+
+It does what a storage service does where that costs little:
+
+- An upload of a name that is there already is answered `AlreadyPresent`. Each object is put in
+  place with a hard link, which fails when the name exists.
+- It asks each upload for the CRC-32C of its bytes, and refuses bytes that do not have it.
+- A listing comes in pages of a thousand names, in the order of the names. `Local::with_page_size`
+  makes the pages small, so that a test with a few objects reads several.
+
+It cannot fail on purpose: a test of what a program does when its bucket fails writes an `Objects`
+or a `Transport` that fails. The documentation of `Local` says where a file system differs from a
+storage service.
+
+The `chonkstore` crate opens a `local://` address with `LocalOpener`, which is in its default set.
+It takes the directory from `store.toml`:
+
+```toml
+store = "local://example-bucket"
+
+[local]
+dir = "/tmp/buckets"
+```
 
 ## Testing
 
