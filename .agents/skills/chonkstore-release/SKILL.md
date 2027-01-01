@@ -149,6 +149,21 @@ Its CI may wait for the owner's approval, and the owner merges it.
 - Under Settings, Actions, General: allow GitHub Actions to create pull requests.
 - On crates.io, for each published crate, a trusted publisher: owner `webern`, repository
   `chonkstore`, workflow `release.yml`, environment `release`.
-- crates.io may want a crate's first version published by hand before it accepts a trusted
-  publisher. If it does, publish the `0.0.0` that `main` holds: `chonkstore-storage` first, then
-  `chonkstore`, which depends on it. The workflow's first release is then the next version.
+
+An agent that sets these up makes the deploy key so that the only copy of its private half is
+the secret of the environment: it is kept out of files and off the screen. It then tries the
+rulesets with a scratch branch and tag. The owner's push should be refused and the deploy key's
+accepted.
+
+## The first release
+
+crates.io takes a trusted publisher only for a crate that exists, so the first version of a crate
+is published by hand:
+
+1. Dispatch the first release as any other. It stops at "Authenticate with crates.io", with the
+   release commit on `main` and nothing published.
+2. The owner runs `cargo publish` in a clean checkout of exactly that commit, or asks you to. A
+   crate is published after the crates of the workspace it depends on.
+3. Dispatch the same version again. The plan finds the crates were packaged from the release
+   commit, and the run pushes the tag and publishes the GitHub release.
+4. The owner adds the trusted publishers, for the releases after it.
