@@ -61,6 +61,12 @@ pub enum ErrorKind {
     /// Something this crate depends on failed, such as the filesystem or the network. Retrying may
     /// succeed.
     Unavailable,
+    /// What was to be changed is not what the caller read: someone else changed it in between,
+    /// and nothing was written. Reading it again and then retrying may succeed.
+    Conflict,
+    /// What was asked for is something this never does, such as reading the records of the chonks
+    /// at a revision when they are kept somewhere that does not keep history.
+    Unsupported,
     /// A defect in this crate. Please report it.
     Bug,
 }
@@ -179,6 +185,8 @@ impl fmt::Display for ErrorKind {
             Self::SignInNeeded => "sign-in needed",
             Self::Denied => "denied",
             Self::Unavailable => "unavailable",
+            Self::Conflict => "conflict",
+            Self::Unsupported => "unsupported",
             Self::Bug => "bug",
         })
     }

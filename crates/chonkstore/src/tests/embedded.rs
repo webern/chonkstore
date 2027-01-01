@@ -1,8 +1,6 @@
 //! A program that has the library inside it under a command of its own: what it writes in a
 //! worktree has its names, and the messages it gives name its command.
 
-use std::fs;
-
 use anyhow::{Context, Result};
 
 use super::fixture::Fixture;
@@ -16,8 +14,7 @@ fn ours() -> Result<Fixture> {
         .with_state_dir(".ourtool")?
         .with_temp_suffix(".ourtool-part")?;
     let mut fixture = Fixture::new()?;
-    fixture.locations = Locations::new("locks", ".chonks")?.with_names(names);
-    fs::create_dir_all(fixture.repo.join("locks"))?;
+    fixture.relocate(Locations::new("locks", ".chonks")?.with_names(names))?;
     Ok(fixture)
 }
 

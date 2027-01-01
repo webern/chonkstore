@@ -1,4 +1,4 @@
-//! Publishing: uploading what changed in the chonk tree, then rewriting the lock files to name it.
+//! Publishing: uploading what changed in the chonk tree, then rewriting the lock lines to name it.
 
 #[cfg(test)]
 mod test;
@@ -15,23 +15,26 @@ use crate::error::{InContext, Result, error};
 use crate::model::{
     Checksum, ChonkName, ChonkPath, Key, Kind, Listing, Sha256Hash, hash_reader_with,
 };
-use crate::repo::git;
+#[cfg(doc)]
+use crate::records::Records;
 use crate::store::{Store, Upload, UploadChecker};
 use crate::survey::{Survey, Workspace, queries};
-use crate::tree::{ChonkTree, write_atomically};
+use crate::tree::ChonkTree;
 
-/// What a [`publish`] did. Its `Display` is a line for each chonk, and then what to commit.
+/// What a [`publish`] did. Its `Display` is a line for each chonk, and then what the person has to
+/// do next, which for records in git is what to commit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PublishReport {
     /// Each chonk that was looked at, when anything was published. It is empty when there was
     /// nothing to publish, and then nothing was uploaded or written.
     pub chonks: Vec<PublishedChonk>,
-    /// The lock files that were rewritten, relative to the top of the repository.
+    /// The lock lines that were rewritten, each chonk's as its records name them: for git the
+    /// lock file, relative to the top of the repository.
     pub rewritten: Vec<String>,
-    /// The lock files that were rewritten, and the descriptions of their chonks, that git reports
-    /// as changed or untracked, relative to the top of the repository. They are to be committed
-    /// with the change that needs the data. Outside a git repository, every one is named.
-    pub to_commit: Vec<String>,
+    /// What the person has to do now, as [`Records::after_write`] says it, when lock lines were
+    /// rewritten and the records have something to say. For git it names the lock files and the
+    /// descriptions to commit with the change that needs the data.
+    pub next: Option<String>,
 }
 
 /// What publishing did to one chonk.
@@ -60,18 +63,11 @@ impl fmt::Display for PublishReport {
             )?;
         }
         if self.rewritten.is_empty() {
-            writeln!(f, "the lock files are unchanged")
-        } else if self.to_commit.is_empty() {
-            writeln!(
-                f,
-                "published; the lock files are as committed, so there is nothing to commit"
-            )
-        } else {
-            writeln!(
-                f,
-                "published; commit the lock files with the change that needs them:\n  git add {}",
-                self.to_commit.join(" ")
-            )
+            return writeln!(f, "the lock files are unchanged");
+        }
+        match &self.next {
+            Some(next) => writeln!(f, "published; {next}"),
+            None => writeln!(f, "published"),
         }
     }
 }
@@ -89,14 +85,20 @@ impl fmt::Display for PublishReport {
 ///    new.
 /// 2. The objects the store lacks are uploaded.
 /// 3. The new listings are uploaded.
-/// 4. The lock files and the local indexes are rewritten.
+/// 4. The lock lines that changed are written to the [`Records`] of the workspace, and the local
+///    indexes are rewritten.
 ///
-/// A failure before the lock files are rewritten leaves them as they were, byte for byte, and the
+/// Each lock line is written only if it is still the line the survey read. When someone else has
+/// changed one since, the records refuse the chonk, and the publish stops there: its lock lines
+/// are as the other person left them, and the next publish or status says that the chonk tree is
+/// older than they are and how to bring it up to date.
+///
+/// A failure before the lock lines are written leaves them as they were, byte for byte, and the
 /// local indexes too. What was uploaded stays in the store, where it does no harm, and is not
 /// uploaded again by the next publish. Publishing what is already published does not rewrite
 /// anything.
 ///
-/// It does not commit. The report names the files to commit.
+/// With records in git it does not commit. The report names the files to commit.
 ///
 /// `progress` is told how much there is to upload before it starts, and how far it has got after
 /// each batch when there is more than one.
@@ -106,19 +108,20 @@ impl fmt::Display for PublishReport {
 /// Fails as [`queries`] and [`Survey::new`] do. Fails as the [`Store`] does when it cannot be
 /// reached, and with [`ErrorKind::Unavailable`](crate::ErrorKind::Unavailable) if an object or a
 /// listing could not be uploaded, if a file changed while it was being published, if another
-/// chonkstore holds the lock of the worktree, or if a lock file or a local index cannot be
-/// written.
+/// chonkstore holds the lock of the worktree, or if the lock lines or a local index cannot be
+/// written. Fails with [`ErrorKind::Conflict`](crate::ErrorKind::Conflict) if a lock line was
+/// changed by someone else after it was read.
 pub fn publish(
     workspace: &Workspace<'_>,
     path: Option<&str>,
     rehash: bool,
     progress: &mut dyn FnMut(&Progress),
 ) -> Result<PublishReport> {
-    let (repo, store) = (workspace.repo, workspace.store);
+    let (records, store) = (workspace.records, workspace.store);
     let tree = workspace.tree();
     let _lock = tree.lock()?;
 
-    let mut surveys = queries(repo, workspace.locations, path)?
+    let mut surveys = queries(workspace, path)?
         .iter()
         .map(|query| Survey::new(workspace, query, rehash))
         .collect::<Result<Vec<_>>>()?;
@@ -130,7 +133,7 @@ pub fn publish(
     let mut report = PublishReport {
         chonks: Vec::new(),
         rewritten: Vec::new(),
-        to_commit: Vec::new(),
+        next: None,
     };
     if !surveys.iter().any(Survey::has_changes) {
         return Ok(report);
@@ -141,16 +144,11 @@ pub fn publish(
 
     let mut written = Vec::new();
     for survey in &mut surveys {
-        let lock_path = workspace.locations.lock_path(&survey.chonk);
-        if survey.lock != survey.old {
-            write_atomically(
-                &repo.join(&lock_path),
-                &survey.lock.to_bytes(),
-                tree.names(),
-            )?;
-            report.rewritten.push(lock_path.clone());
-            written.push(lock_path);
-            written.push(workspace.locations.description_path(&survey.chonk));
+        let changes = survey.old.changes_to(&survey.lock);
+        if !changes.is_empty() {
+            records.write(&survey.chonk, &changes)?;
+            report.rewritten.push(records.lines_shown(&survey.chonk));
+            written.push(survey.chonk.clone());
         }
         survey.record_published(&tree, store.identity());
         tree.save_index(&survey.chonk, &survey.index)?;
@@ -161,30 +159,10 @@ pub fn publish(
             deleted: survey.deleted.len() as u64,
         });
     }
-    report.to_commit = not_committed(repo, written);
+    if !written.is_empty() {
+        report.next = records.after_write(&written);
+    }
     Ok(report)
-}
-
-/// Those of `paths`, relative to the repository at `repo`, that git reports as changed or
-/// untracked, in order. Where git cannot say, as outside a repository, every path is kept.
-fn not_committed(repo: &Path, paths: Vec<String>) -> Vec<String> {
-    let status = |path: &str| {
-        git(
-            repo,
-            &[
-                "--literal-pathspecs",
-                "status",
-                "--porcelain",
-                "--untracked-files=normal",
-                "--",
-                path,
-            ],
-        )
-    };
-    paths
-        .into_iter()
-        .filter(|path| status(path).map_or(true, |status| !status.is_empty()))
-        .collect()
 }
 
 /// The objects to upload, and what a person is told about them.

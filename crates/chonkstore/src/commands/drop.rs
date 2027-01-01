@@ -8,7 +8,7 @@ use std::fs;
 use super::{by_chonk, count, human_bytes};
 use crate::cache::Wanted;
 use crate::error::{InContext, Result, error};
-use crate::model::{ChonkName, ChonkPath, CutPoint, Description, Query, Sha256Hash, Within};
+use crate::model::{ChonkName, ChonkPath, CutPoint, Query, Sha256Hash, Within};
 use crate::survey::Workspace;
 use crate::tree::{ChonkTree, Fetched, LocalIndex, OnDisk, walk};
 
@@ -222,7 +222,7 @@ fn files_on_disk(
     if !dir.is_dir() {
         return Ok(Vec::new());
     }
-    let description = Description::load(workspace.repo, workspace.locations, chonk)?;
+    let description = workspace.records.description(chonk)?;
     let ignore = description.map_or_default(|description| description.ignore);
     let walked = walk(&dir, &ignore, tree.names())
         .in_context(|| format!("in {}", tree.chonk_shown(chonk)))?;
@@ -253,7 +253,7 @@ fn base_hashes(
             Some(Wanted {
                 hash: *index.bases.get(cut_point)?,
                 what: format!("{chonk}/{cut_point}"),
-                lock: workspace.locations.lock_path(chonk),
+                lock: workspace.records.lines_shown(chonk),
             })
         })
         .collect();

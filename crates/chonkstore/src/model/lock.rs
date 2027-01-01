@@ -1,6 +1,6 @@
 //! The lock file: one per chonk, in git, with one line per cut point.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::iter;
 
 use super::cut::CutPoint;
@@ -24,6 +24,20 @@ pub struct LockLine {
     pub files: u64,
     /// The day the line last changed. Publishing the same files again leaves it alone.
     pub changed: Day,
+}
+
+/// A change to the lock line of one cut point, which says what the writer read there.
+///
+/// Whatever keeps the lock lines makes the change only if the line is still `expected`, so that a
+/// writer cannot undo a change someone else made after it read the lines.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Change {
+    /// The cut point whose line changes.
+    pub cut_point: CutPoint,
+    /// The line the writer read, or `None` when the cut point did not have a line.
+    pub expected: Option<LockLine>,
+    /// The line to write, or `None` to remove the line.
+    pub new: Option<LockLine>,
 }
 
 /// A chonk's lock file, `<chonk>.lock`: what git records of the chonk.
@@ -95,6 +109,52 @@ impl LockFile {
         Ok(lock)
     }
 
+    /// The changes that turn these lines into those of `new`: one for each cut point whose line
+    /// differs, which expects the line it has here.
+    #[must_use]
+    pub fn changes_to(&self, new: &Self) -> Vec<Change> {
+        let cut_points: BTreeSet<&CutPoint> = self.lines.keys().chain(new.lines.keys()).collect();
+        cut_points
+            .into_iter()
+            .map(|cut_point| Change {
+                cut_point: cut_point.clone(),
+                expected: self.lines.get(cut_point).copied(),
+                new: new.lines.get(cut_point).copied(),
+            })
+            .filter(|change| change.expected != change.new)
+            .collect()
+    }
+
+    /// Makes every one of `changes`, or none of them when a cut point does not have the line its
+    /// change expects.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`ErrorKind::Conflict`](crate::ErrorKind::Conflict) if a line is not the one
+    /// expected. The message names each such cut point.
+    pub fn apply(&mut self, changes: &[Change]) -> Result<()> {
+        let moved: Vec<&str> = changes
+            .iter()
+            .filter(|change| self.lines.get(&change.cut_point) != change.expected.as_ref())
+            .map(|change| change.cut_point.as_str())
+            .collect();
+        if !moved.is_empty() {
+            return Err(error!(
+                Conflict,
+                "someone else changed {} after it was read, so nothing was written. Run the \
+                 command again",
+                moved.join(", ")
+            ));
+        }
+        for change in changes {
+            match change.new {
+                Some(line) => self.lines.insert(change.cut_point.clone(), line),
+                None => self.lines.remove(&change.cut_point),
+            };
+        }
+        Ok(())
+    }
+
     /// The deepest cut point strictly above `path`: a directory above it, or the root when no
     /// directory above it is a cut point and the root is.
     #[must_use]
@@ -138,9 +198,10 @@ fn parse_line(text: &str) -> Result<(CutPoint, LockLine)> {
 
 #[cfg(test)]
 mod test {
-    use anyhow::Result;
+    use anyhow::{Context, Result};
 
     use super::{LockFile, LockLine};
+    use crate::ErrorKind;
     use crate::model::cut::CutPoint;
     use crate::model::day::Day;
     use crate::model::hash::Sha256Hash;
@@ -233,6 +294,38 @@ mod test {
         for (why, text) in bad {
             assert!(LockFile::parse(text.as_bytes()).is_err(), "accepted: {why}");
         }
+    }
+
+    /// The changes between two lock files turn the first into the second, and are refused, all
+    /// of them, when a line they expect has changed.
+    #[test]
+    fn changes_are_made_only_to_the_lines_they_expect() -> Result<()> {
+        let old = golden()?;
+        let mut new = old.clone();
+        new.lines.remove(&CutPoint::parse("album-a")?);
+        new.lines.insert(
+            CutPoint::parse("field notes")?,
+            line(A, 1, 1, "2026-12-20")?,
+        );
+        new.lines
+            .insert(CutPoint::parse("new")?, line(B, 2, 1, "2026-12-20")?);
+        let changes = old.changes_to(&new);
+        assert_eq!(changes.len(), 3);
+
+        let mut applied = old.clone();
+        applied.apply(&changes)?;
+        assert_eq!(applied, new);
+
+        let mut moved = old.clone();
+        moved
+            .lines
+            .insert(CutPoint::parse("new")?, line(A, 9, 9, "2026-12-19")?);
+        let before = moved.clone();
+        let error = moved.apply(&changes).err().context("it was applied")?;
+        assert_eq!(error.kind(), ErrorKind::Conflict);
+        assert!(error.to_string().contains("changed new after"), "{error}");
+        assert_eq!(moved, before);
+        Ok(())
     }
 
     #[test]

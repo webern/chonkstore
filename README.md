@@ -130,6 +130,13 @@ crate, without a change to this repository: the crate implements the `Opener` tr
 and a program gives it to `Openers` when it opens the store. The README of `chonkstore-storage` has
 the steps.
 
+The descriptions and the lock lines of the chonks are reached through the `Records` trait.
+`GitRecords` keeps them as the files in git this README describes, and a program hands it to each
+command in the `Workspace`. A program that keeps them somewhere else, such as a database,
+implements `Records` for that place: it reads the lock lines of a chonk, writes them one cut point
+at a time and only where nobody else has changed a line in between, and says how its messages name
+a record.
+
 A program can have the library inside it under a command of its own, as `ourtool chonk fetch`. It
 says once what it is called, in the `Names` it gives its `Locations`: the command a person types,
 the environment variable that names another store, and what the record directory and the temp

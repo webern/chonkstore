@@ -18,17 +18,22 @@ use crate::model::{
     ChonkName, ChonkPath, CutPoint, Day, Description, FileSet, ListedFile, Listing, Locations,
     LockFile, Query, Sha256Hash, Within, hash_files_with,
 };
-use crate::repo::LockFiles;
-use crate::store::{SETTINGS_FILE, Store, UploadChecker};
+use crate::records::Records;
+use crate::store::{Store, UploadChecker};
 use crate::tree::{ChonkTree, Fetched, Found, LocalIndex, Modified, Walked, walk};
 
-/// The worktree a survey looks at, and the store it compares the worktree with.
+/// The worktree a survey looks at, the records of its chonks, and the store it compares the
+/// worktree with.
 #[derive(Clone, Copy)]
 pub struct Workspace<'a> {
     /// The top of the worktree.
     pub repo: &'a Path,
-    /// Where the worktree keeps its lock files and its chonk tree.
+    /// Where the worktree keeps its lock directory and its chonk tree.
     pub locations: &'a Locations,
+    /// The descriptions and the lock lines of the chonks. A caller that keeps them in git, as
+    /// the `chonkstore` command does, gives a [`GitRecords`](crate::GitRecords) of `repo` and
+    /// `locations`.
+    pub records: &'a dyn Records,
     /// The store the chonks are published to.
     pub store: &'a dyn Store,
     /// The listing cache of that store.
@@ -146,6 +151,8 @@ impl Scope {
 struct Start {
     chonk: ChonkName,
     locations: Locations,
+    /// The lock lines of the chonk, as a message names them.
+    lock_shown: String,
     tree: ChonkTree,
     description: Description,
     is_new: bool,
@@ -309,24 +316,29 @@ impl Survey {
 }
 
 impl Start {
-    /// Reads the description of the chonk, which it must have, its lock file, or an empty one for
-    /// a new chonk, and its local index.
+    /// Reads the description of the chonk, which it must have, its lock lines, or none for a new
+    /// chonk, and its local index.
     fn new(workspace: &Workspace<'_>, query: &Query) -> Result<Self> {
-        let (repo, locations) = (workspace.repo, workspace.locations);
+        let records = workspace.records;
         let chonk = query.chonk.clone();
         let tree = workspace.tree();
-        let description = Description::require(repo, locations, &chonk)?;
-        let is_new = !repo.join(locations.lock_path(&chonk)).exists();
-        let old = if is_new {
-            LockFile::default()
-        } else {
-            LockFiles::new(repo, locations, None)?.read(&chonk)?
-        };
+        let description = records.description(&chonk)?.ok_or_else(|| {
+            error!(
+                NotFound,
+                "the chonk {chonk} has no description. Write {} to say what it is, where it came \
+                 from and where it is cut, with `about`, `source` and `cut`, before publishing it",
+                records.description_shown(&chonk)
+            )
+        })?;
+        let old = records.lines(&chonk, None)?;
+        let is_new = old.is_none();
+        let old = old.unwrap_or_default();
         let index = tree.load_index(&chonk)?;
         let scope = Scope::new(query, &description, &tree, &index);
         Ok(Self {
+            lock_shown: records.lines_shown(&chonk),
             chonk,
-            locations: locations.clone(),
+            locations: workspace.locations.clone(),
             tree,
             description,
             is_new,
@@ -359,7 +371,7 @@ impl Start {
             "{} has moved since these were fetched here, so the chonk tree is older than it: {}. \
              Bring them up to date with `{} fetch {}`, which leaves local edits alone, then try \
              again",
-            self.locations.lock_path(chonk),
+            self.lock_shown,
             moved.join(", "),
             self.locations.names().command(),
             moved.join(" ")
@@ -552,54 +564,42 @@ impl Differences {
 }
 
 /// The chonks a command about `path` is about: the one it names, or with no path every chonk that
-/// has a description, a lock file, files in the chonk tree or a local index.
-///
-/// `repo` is the top of the worktree, and `locations` says where its lock files and its chonk
-/// tree are.
+/// has a description, lock lines, files in the chonk tree or a local index.
 ///
 /// # Errors
 ///
 /// Fails with [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) if `path` is not a path
 /// that [`Query::parse`] accepts, or if a file or directory is named for something that cannot be
 /// a chonk. Fails with [`ErrorKind::Unavailable`](crate::ErrorKind::Unavailable) if a directory
-/// cannot be read.
-pub fn queries(repo: &Path, locations: &Locations, path: Option<&str>) -> Result<Vec<Query>> {
+/// cannot be read, and as the [`Records`] of `workspace` do when they cannot be read.
+pub fn queries(workspace: &Workspace<'_>, path: Option<&str>) -> Result<Vec<Query>> {
     if let Some(path) = path
-        && let Some(query) = Query::parse(path, locations)?
+        && let Some(query) = Query::parse(path, workspace.locations)?
     {
         return Ok(vec![query]);
     }
-    let tree = ChonkTree::new(repo, locations);
-    let mut lock_dir = repo.to_owned();
-    lock_dir.extend(locations.lock_dir().split('/'));
-    let mut names: BTreeSet<String> = stems(&lock_dir, &[".lock", ".toml"])?
-        .into_iter()
-        .chain(stems(&tree.state_dir(), &[".index"])?)
+    let (records, tree) = (workspace.records, workspace.tree());
+    let mut chonks: BTreeSet<ChonkName> = records.chonks(None)?.into_iter().collect();
+    chonks.extend(records.described()?);
+    let mut names: BTreeSet<String> = file_names(&tree.state_dir())?
+        .iter()
+        .filter_map(|name| name.strip_suffix(".index"))
+        .map(str::to_owned)
         .collect();
     for name in file_names(tree.root())? {
         if !name.starts_with('.') && tree.root().join(&name).is_dir() {
             names.insert(name);
         }
     }
-    names
-        .iter()
-        .map(|name| {
-            Ok(Query {
-                chonk: ChonkName::new(name)?,
-                within: Within::Chonk,
-            })
+    for name in &names {
+        chonks.insert(ChonkName::new(name)?);
+    }
+    Ok(chonks
+        .into_iter()
+        .map(|chonk| Query {
+            chonk,
+            within: Within::Chonk,
         })
-        .collect()
-}
-
-/// The name of each file in `dir` that ends in one of `suffixes`, without the suffix. The settings
-/// file names the store, and is not the description of a chonk, so it is left out.
-fn stems(dir: &Path, suffixes: &[&str]) -> Result<Vec<String>> {
-    Ok(file_names(dir)?
-        .iter()
-        .filter(|name| *name != SETTINGS_FILE)
-        .filter_map(|name| suffixes.iter().find_map(|suffix| name.strip_suffix(suffix)))
-        .map(str::to_owned)
         .collect())
 }
 

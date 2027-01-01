@@ -1,46 +1,46 @@
-//! The snapshot a backup takes of the lock directory, so that the backup can be read without the
-//! repository.
+//! The snapshot a backup takes of the records of the chonks, so that the backup can be read
+//! without them.
 
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
 use super::unavailable;
-use crate::error::{Result, Traced};
+use crate::error::{InContext, Result, Traced};
 use crate::model::{DEFAULT_TEMP_SUFFIX, Day, shared_temp_path};
+use crate::records::{Exported, Records};
 use crate::store::flush_all;
 
-/// Copies the files of `lock_dir`, the lock directory of the repository at `repo`, into
-/// `backups/<YYYYMMDD>-<8 hex of commit>/` in the backup directory `root`, and gives that
-/// directory.
+/// Has `records` copy themselves into `backups/<YYYYMMDD>-<first 8 characters of state>/` in the
+/// backup directory `root`, and gives that directory and what the records say they copied.
+/// `state` is what names the state of the records, which for git is the hash of a commit.
 ///
 /// The files are written to a temp directory beside it, flushed, and renamed into place, so a
-/// snapshot is whole or absent. A second backup on the same day at the same commit replaces the
-/// snapshot of the first with the files as they are now, which can differ: the log has a line
-/// more, and files not committed may have changed.
+/// snapshot is whole or absent. A second backup on the same day at the same state replaces the
+/// snapshot of the first with the records as they are now, which can differ: for records in git
+/// the log has a line more, and files not committed may have changed.
 pub(super) fn take(
     root: &Path,
-    repo: &Path,
-    lock_dir: &str,
+    records: &dyn Records,
     day: Day,
-    commit: &str,
-) -> Result<PathBuf> {
+    state: &str,
+) -> Result<(PathBuf, Exported)> {
     let name = format!(
         "{}-{}",
         day.to_string().replace('-', ""),
-        commit.get(..8).unwrap_or(commit)
+        state.get(..8).unwrap_or(state)
     );
     let backups = root.join("backups");
-    let mut source = repo.to_owned();
-    source.extend(lock_dir.split('/'));
     let snapshot = backups.join(&name);
-    let taken = sweep(&backups)
-        .and_then(|()| copy_dir(&source, &shared_temp_path(&snapshot)))
-        .and_then(|temp| replace(&backups, &temp, &snapshot));
-    taken.map_err(unavailable(format_args!(
-        "copying {lock_dir}/ to {}",
-        snapshot.display()
-    )))?;
-    Ok(snapshot)
+    let temp = shared_temp_path(&snapshot);
+    let failed = || format!("taking the snapshot {}", snapshot.display());
+    sweep(&backups)
+        .and_then(|()| Ok(fs::create_dir(&temp)?))
+        .map_err(unavailable(failed()))?;
+    let exported = records.export(&temp).in_context(failed)?;
+    flush_dir(&temp)
+        .and_then(|()| replace(&backups, &temp, &snapshot))
+        .map_err(unavailable(failed()))?;
+    Ok((snapshot, exported))
 }
 
 /// Creates `backups`, and removes the temp directories a backup that was stopped left in it, which
@@ -61,25 +61,18 @@ fn sweep(backups: &Path) -> Result<(), Traced> {
     Ok(())
 }
 
-/// Copies the files of the directory `source` into the new directory `temp`, flushes them and the
-/// directory to disk, and gives `temp` back. Directories in `source` are passed over.
-fn copy_dir(source: &Path, temp: &Path) -> Result<PathBuf, Traced> {
-    fs::create_dir(temp)?;
+/// Flushes the files of the directory `temp`, and the directory, to disk.
+fn flush_dir(temp: &Path) -> Result<(), Traced> {
     let mut written = Vec::new();
-    for entry in fs::read_dir(source)? {
-        let entry = entry?;
-        if entry.file_type()?.is_file() {
-            let copy = temp.join(entry.file_name());
-            fs::copy(entry.path(), &copy)?;
-            written.push(copy);
-        }
+    for entry in fs::read_dir(temp)? {
+        written.push(entry?.path());
     }
     written.push(temp.to_owned());
     let paths: Vec<&Path> = written.iter().map(PathBuf::as_path).collect();
     for flushed in flush_all(&paths) {
         flushed?;
     }
-    Ok(temp.to_owned())
+    Ok(())
 }
 
 /// Renames `temp` to `snapshot`, both in `backups`, moving aside and then removing a snapshot

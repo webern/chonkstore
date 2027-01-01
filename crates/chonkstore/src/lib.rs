@@ -1,9 +1,10 @@
 //! chonkstore: keeps data too large for git in a bucket, with lock files in git.
 //!
 //! A chonk is a named tree of files, such as a training corpus. Its bytes are kept in a store,
-//! where every object is named by the sha256 of its bytes. Git holds two small files per chonk:
-//! a description, which a person writes, and a lock file, which says what the chonk holds at a
-//! commit.
+//! where every object is named by the sha256 of its bytes. Two small records per chonk say what
+//! it is and which bytes it means now: a description, which a person writes, and its lock lines.
+//! The `chonkstore` command keeps them in git, as two files per chonk, so that a commit says what
+//! the chonk holds at it.
 //!
 //! The data model does not read a store, the network or git:
 //!
@@ -17,7 +18,7 @@
 //! The chonk tree, [`ChonkTree`], is the directory of a worktree where the fetched files of each
 //! chonk are. It has a [`LocalIndex`] per chonk, which records what was fetched.
 //!
-//! A repository says where its lock files and its chonk tree are with [`Locations`]. The
+//! A repository says where its lock directory and its chonk tree are with [`Locations`]. The
 //! locations also carry the [`Names`] the program goes by: a program that has this library inside
 //! it under a command of its own gives its names once, and the messages then name its command and
 //! its environment variable, and its worktrees keep the names they have on disk.
@@ -35,14 +36,21 @@
 //! bucket of its own making, an [`Objects`](storage::Objects), and a [`BucketStore`] is built
 //! from that as well.
 //!
-//! On top of the store:
+//! The descriptions and the lock lines are behind the [`Records`] trait. [`GitRecords`] keeps them
+//! as files in the lock directory of a git repository, and reads the lock files of the working
+//! tree or of a commit. A program that keeps them somewhere else, such as a database, implements
+//! the trait for that place. Through it the lock lines are read per chonk and written per cut
+//! point, each [`Change`] only if the line is still the one its writer read, and the
+//! implementation says how a message names a record and what a person has to do after a write.
+//!
+//! On top of the store and the records:
 //!
 //! - A [`ListingCache`] keeps the listings this machine has read from one store.
-//! - [`LockFiles`] reads the lock files of the working tree or of a commit.
 //! - A [`Survey`] says what publishing a chonk would do.
 //!
 //! The work of the `chonkstore` command is a function for each of its commands, which takes a
-//! [`Workspace`] and returns a report that a caller reads or prints: [`ls`], [`status`],
+//! [`Workspace`], the worktree with its records and its store, and returns a report that a
+//! caller reads or prints: [`ls`], [`status`],
 //! [`fetch`], [`publish`], [`drop_fetched`], [`check`] and [`backup`]. One that moves many files
 //! tells the caller how far it has got with a [`Progress`].
 //!
@@ -63,7 +71,7 @@
 //! ```
 //! use std::fs;
 //!
-//! use chonkstore::{ListingCache, LocalStore, Locations, Workspace, publish, status};
+//! use chonkstore::{GitRecords, ListingCache, LocalStore, Locations, Workspace, publish, status};
 //!
 //! let dir = tempfile::tempdir()?;
 //! let repo = dir.path().join("repo");
@@ -80,9 +88,11 @@
 //!
 //! let store = LocalStore::new(dir.path().join("store"));
 //! let cache = ListingCache::new(&dir.path().join("caches"), &store);
+//! let records = GitRecords::new(&repo, &locations);
 //! let workspace = Workspace {
 //!     repo: &repo,
 //!     locations: &locations,
+//!     records: &records,
 //!     store: &store,
 //!     cache: &cache,
 //! };
@@ -129,6 +139,7 @@ mod cache;
 mod commands;
 mod error;
 mod model;
+mod records;
 mod repo;
 mod store;
 mod survey;
@@ -152,12 +163,14 @@ pub use commands::{
 };
 pub use error::{Error, ErrorKind, Location, Result};
 pub use model::{
-    Checksum, ChonkName, ChonkPath, CutPattern, CutPoint, Cuts, DEFAULT_COMMAND, DEFAULT_LOCK_DIR,
-    DEFAULT_STATE_DIR, DEFAULT_STORE_ENV, DEFAULT_TEMP_SUFFIX, DEFAULT_TREE_DIR, Day, Description,
-    FileEntry, FileSet, Key, Kind, ListedFile, Listing, Locations, LockFile, LockLine, Names, Part,
-    Prefix, Query, Sha256Hash, Within, hash_files, hash_files_with, hash_reader, hash_reader_with,
+    Change, Checksum, ChonkName, ChonkPath, CutPattern, CutPoint, Cuts, DEFAULT_COMMAND,
+    DEFAULT_LOCK_DIR, DEFAULT_STATE_DIR, DEFAULT_STORE_ENV, DEFAULT_TEMP_SUFFIX, DEFAULT_TREE_DIR,
+    Day, Description, FileEntry, FileSet, Key, Kind, ListedFile, Listing, Locations, LockFile,
+    LockLine, Names, Part, Prefix, Query, Sha256Hash, Within, hash_files, hash_files_with,
+    hash_reader, hash_reader_with,
 };
-pub use repo::{LockFiles, repo_root};
+pub use records::{Exported, GitRecords, Records, Revision};
+pub use repo::repo_root;
 pub use store::{
     Advice, BucketStore, Checked, Download, GcloudOpener, LocalStore, Opener, Openers,
     ProviderSettings, SETTINGS_FILE, Settings, Store, StoreAddress, Stored, TransferError, Upload,

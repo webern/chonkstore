@@ -1,8 +1,7 @@
-//! Listing what the store holds, by real path. Down to the cut points only the lock files in git
-//! are read; below a cut point, the listing of the cut point is.
+//! Listing what the store holds, by real path. Down to the cut points only the lock lines are
+//! read; below a cut point, the listing of the cut point is.
 
 use std::fmt;
-use std::path::Path;
 
 use super::{count, human_bytes};
 use crate::cache::{ListingCache, Wanted};
@@ -10,7 +9,7 @@ use crate::error::{Result, error};
 use crate::model::{
     ChonkName, ChonkPath, CutPoint, Locations, LockFile, LockLine, Part, Query, Within,
 };
-use crate::repo::LockFiles;
+use crate::records::{Records, Revision, lines_of, lines_shown_at};
 use crate::store::Store;
 
 /// What [`ls`] found. Its `Display` is one line for each thing found, and a line of totals when
@@ -18,19 +17,21 @@ use crate::store::Store;
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Listed {
-    /// Every chonk that has a lock file, sorted by name. This is what no path gives.
+    /// Every chonk that has lock lines, sorted by name. This is what no path gives.
     Chonks {
         /// The chonks.
         chonks: Vec<ListedChonk>,
-        /// The lock directory they were read from, relative to the top of the repository.
-        lock_dir: String,
+        /// The place the records are in, as they name it: for git the lock directory, relative
+        /// to the top of the repository.
+        records: String,
     },
     /// The cut points of one chonk at or below the path asked for, each with its lock line. There
     /// is none when the path was the chonk and its lock file is empty.
     CutPoints {
         /// The chonk.
         chonk: ChonkName,
-        /// The lock file of the chonk, relative to the top of the repository.
+        /// The lock lines of the chonk, as its records name them: for git the lock file, relative
+        /// to the top of the repository.
         lock: String,
         /// The cut points, in the order of the lock file.
         cut_points: Vec<(CutPoint, LockLine)>,
@@ -60,10 +61,11 @@ pub struct ListedChonk {
 /// Lists the store below `path`, a chonk or any path in one, or every chonk when there is no
 /// path.
 ///
-/// It reads the lock files of the repository at `repo`, in the lock directory `locations` names:
-/// those of the working tree, or those of the commit `rev`.
+/// It reads the lock lines in `records` as they are now, or as they were at the revision `rev`
+/// names, which for records in git is a commit. `locations` names the chonk tree that `path` may
+/// start with.
 ///
-/// Down to the cut points the lock files say everything, and no store is needed. `open_store` is
+/// Down to the cut points the lock lines say everything, and no store is needed. `open_store` is
 /// called only for a path below a cut point, and gives the store and its listing cache, through
 /// which the listing of that cut point is read.
 ///
@@ -73,24 +75,27 @@ pub struct ListedChonk {
 ///
 /// # Errors
 ///
-/// Fails with [`ErrorKind::NotFound`](crate::ErrorKind::NotFound) if `rev` is not a commit, if
+/// Fails with [`ErrorKind::NotFound`](crate::ErrorKind::NotFound) if `rev` is not a revision, if
 /// there is no such chonk, or if the chonk does not have anything at the path. Fails with
+/// [`ErrorKind::Unsupported`](crate::ErrorKind::Unsupported) if `rev` is given and the records do
+/// not keep history. Fails with
 /// [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) if `path` is not a path
 /// [`Query::parse`] accepts. Fails as `open_store` and [`ListingCache::listings`] do when a listing
 /// is needed.
 pub fn ls(
-    repo: &Path,
+    records: &dyn Records,
     locations: &Locations,
     path: Option<&str>,
     rev: Option<&str>,
     open_store: impl FnOnce() -> Result<(Box<dyn Store>, ListingCache)>,
 ) -> Result<Listed> {
-    let locks = LockFiles::new(repo, locations, rev)?;
+    let at = rev.map(|rev| records.revision(rev)).transpose()?;
+    let at = at.as_ref();
     let Some(query) = Query::parse(path.unwrap_or_default(), locations)? else {
-        return every_chonk(&locks, locations);
+        return every_chonk(records, at);
     };
-    let lock = locks.read_chonk(&query.chonk)?;
-    let lock_path = locations.lock_path(&query.chonk);
+    let lock = lines_of(records, &query.chonk, at)?;
+    let lock_path = records.lines_shown(&query.chonk);
     let below = match in_lock(&query, &lock, &lock_path)? {
         Found::CutPoints(listed) => return Ok(listed),
         Found::Below(below) => below,
@@ -101,10 +106,7 @@ pub fn ls(
     let wanted = Wanted {
         hash: below.line.listing,
         what: format!("{chonk}/{cut_point}"),
-        lock: rev.map_or_else(
-            || lock_path.clone(),
-            |rev| format!("{lock_path} at commit {rev}"),
-        ),
+        lock: lines_shown_at(records, chonk, at),
     };
     let listings = cache.listings(store.as_ref(), &[wanted], locations.names())?;
     let listing = listings
@@ -129,11 +131,11 @@ pub fn ls(
     })
 }
 
-/// Every chonk `locks` has a lock file for, summed up.
-fn every_chonk(locks: &LockFiles, locations: &Locations) -> Result<Listed> {
+/// Every chonk that has lock lines in `records`, now or at the revision `at`, summed up.
+fn every_chonk(records: &dyn Records, at: Option<&Revision>) -> Result<Listed> {
     let mut chonks = Vec::new();
-    for chonk in locks.chonks()? {
-        let lock = locks.read(&chonk)?;
+    for chonk in records.chonks(at)? {
+        let lock = lines_of(records, &chonk, at)?;
         chonks.push(ListedChonk {
             chonk,
             bytes: lock.lines.values().map(|line| line.bytes).sum(),
@@ -143,7 +145,7 @@ fn every_chonk(locks: &LockFiles, locations: &Locations) -> Result<Listed> {
     }
     Ok(Listed::Chonks {
         chonks,
-        lock_dir: locations.lock_dir().to_owned(),
+        records: records.shown(),
     })
 }
 
@@ -165,7 +167,7 @@ struct Below {
 }
 
 /// The cut points of `lock` in the part of the chonk `query` asks for, or, for a path below a cut
-/// point, that cut point. `lock_path` is where the lock file is, for the messages.
+/// point, that cut point. `lock_path` is how the records name the lock lines, for the messages.
 fn in_lock(query: &Query, lock: &LockFile, lock_path: &str) -> Result<Found> {
     let chonk = &query.chonk;
     let cut_points: Vec<(CutPoint, LockLine)> = lock
@@ -209,7 +211,7 @@ fn in_lock(query: &Query, lock: &LockFile, lock_path: &str) -> Result<Found> {
 impl fmt::Display for Listed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Chonks { chonks, lock_dir } => write_chonks(f, chonks, lock_dir),
+            Self::Chonks { chonks, records } => write_chonks(f, chonks, records),
             Self::CutPoints {
                 chonk,
                 lock,
@@ -221,7 +223,7 @@ impl fmt::Display for Listed {
 }
 
 /// One line per chonk: its size, its files, its cut points and its name.
-fn write_chonks(f: &mut fmt::Formatter<'_>, chonks: &[ListedChonk], lock_dir: &str) -> fmt::Result {
+fn write_chonks(f: &mut fmt::Formatter<'_>, chonks: &[ListedChonk], records: &str) -> fmt::Result {
     for listed in chonks {
         writeln!(
             f,
@@ -242,7 +244,7 @@ fn write_chonks(f: &mut fmt::Formatter<'_>, chonks: &[ListedChonk], lock_dir: &s
         )?;
     }
     if chonks.is_empty() {
-        writeln!(f, "no chonks: {lock_dir} has no lock files")?;
+        writeln!(f, "no chonks: {records} has no lock files")?;
     }
     Ok(())
 }
@@ -440,7 +442,7 @@ mod test {
             let open = || -> crate::Result<(Box<dyn Store>, ListingCache)> {
                 Ok((Box::new(fixture.store.clone()), fixture.cache.clone()))
             };
-            let listed = ls(&fixture.repo, &fixture.locations, Some(path), None, open)?;
+            let listed = ls(&fixture.records, &fixture.locations, Some(path), None, open)?;
             Ok(listed.to_string())
         };
         assert_eq!(
@@ -463,7 +465,7 @@ mod test {
             ))
         };
         let listed = ls(
-            &fixture.repo,
+            &fixture.records,
             &fixture.locations,
             Some("photos"),
             None,
@@ -489,7 +491,7 @@ mod test {
                 chonk("drafts", 1024, 3, 1)?,
                 chonk("photos", (5 << 20) + 2112, 38, 5)?,
             ],
-            lock_dir: "chonkstore".to_owned(),
+            records: "chonkstore".to_owned(),
         };
         let expected = "   1.0 KiB       3 files     1 cut point  drafts\n\
                         \x20  5.0 MiB      38 files    5 cut points  photos\n\
@@ -497,7 +499,7 @@ mod test {
         assert_eq!(listed.to_string(), expected);
         let none = Listed::Chonks {
             chonks: Vec::new(),
-            lock_dir: "chonkstore".to_owned(),
+            records: "chonkstore".to_owned(),
         };
         assert!(none.to_string().contains("no lock files"));
         Ok(())

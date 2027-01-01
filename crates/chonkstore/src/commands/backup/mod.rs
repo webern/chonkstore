@@ -1,9 +1,9 @@
 //! Backing up: making a directory a copy of the store, and recording that it was done.
 //!
 //! The directory has the layout of the store, so it is a local store, and a later backup into it
-//! copies only what the store has gained since. Beside the copy, `backups/<YYYYMMDD>-<commit>/`
-//! keeps the lock files and descriptions as they were, so the backup can be read without the
-//! repository.
+//! copies only what the store has gained since. Beside the copy, `backups/<YYYYMMDD>-<state>/`
+//! keeps the records of the chonks as they were, so the backup can be read without them. The
+//! state is what the records say names the state they are in, which for git is the commit.
 
 mod log;
 mod snapshot;
@@ -18,7 +18,8 @@ use super::copy::{Copied, Directory, Plan, Target};
 use super::{Progress, counts, human_bytes};
 use crate::error::{Result, Traced, error};
 use crate::model::Day;
-use crate::repo::git;
+#[cfg(doc)]
+use crate::records::Records;
 #[cfg(doc)]
 use crate::store::{LocalStore, Store};
 use crate::survey::Workspace;
@@ -34,14 +35,15 @@ pub struct BackupReport {
     /// store does. When there is any, the copy is not complete, and a backup stops before it
     /// takes its snapshot and writes its log line.
     pub failures: Vec<String>,
-    /// The lock directory of the repository, relative to its top, which a backup copies into its
-    /// snapshot. `None` when the copy had failures.
-    pub lock_dir: Option<String>,
-    /// Where a backup put its snapshot of the lock directory. `None` when the copy had failures.
+    /// What a backup copied into its snapshot, as the records name it: for git the lock
+    /// directory of the repository, as `chonkstore/`. `None` when the copy had failures.
+    pub exported: Option<String>,
+    /// Where a backup put its snapshot of the records. `None` when the copy had failures.
     pub snapshot: Option<PathBuf>,
-    /// Whether the lock directory had changes that were not committed when the snapshot was
-    /// taken. The snapshot then holds them, under the name of a commit they are not in.
-    pub uncommitted: bool,
+    /// What the records warn of about the snapshot: for git, that the lock directory had changes
+    /// that were not committed when the snapshot was taken, so the snapshot holds them under the
+    /// name of a commit they are not in.
+    pub warning: Option<String>,
     /// The log of backups that gained a line, relative to the top of the repository. `None` when
     /// the copy had failures.
     pub log: Option<String>,
@@ -76,16 +78,12 @@ impl fmt::Display for BackupReport {
         for failure in &self.failures {
             writeln!(f, "failed: {failure}")?;
         }
-        let lock_dir = self.lock_dir.as_deref().unwrap_or_default();
+        let exported = self.exported.as_deref().unwrap_or_default();
         if let Some(snapshot) = &self.snapshot {
-            writeln!(f, "copied {lock_dir}/ to {}", snapshot.display())?;
+            writeln!(f, "copied {exported} to {}", snapshot.display())?;
         }
-        if self.uncommitted {
-            writeln!(
-                f,
-                "warning: {lock_dir}/ has changes that are not committed. The snapshot holds them, \
-                 under the name of the commit they are not in"
-            )?;
+        if let Some(warning) = &self.warning {
+            writeln!(f, "warning: {warning}")?;
         }
         if let Some(log) = &self.log {
             writeln!(f, "added a line to {log}; commit it")?;
@@ -95,8 +93,14 @@ impl fmt::Display for BackupReport {
 }
 
 /// Copies into `directory` everything in the store of `workspace` that it lacks, as
-/// [`copy_into_directory`](crate::copy_into_directory) does, then copies the lock directory of the repository into it as a snapshot, and appends a line to the log of
-/// backups, `backups.log` in the lock directory. The listing cache of the workspace is not used.
+/// [`copy_into_directory`](crate::copy_into_directory) does, then has the records of the
+/// workspace copy themselves into it as a snapshot, with [`Records::export`], and appends a line
+/// to the log of backups, `backups.log` in the lock directory of the repository. The listing
+/// cache of the workspace is not used.
+///
+/// The snapshot and the line are named for the state [`Records::state`] gives, which for records
+/// in git is the commit the repository is at. The log is a file of the repository wherever the
+/// records are kept, as the settings file is.
 ///
 /// The directory is created if it is missing. It is laid out as the store is, so it is a store
 /// itself, which a [`LocalStore`] reads.
@@ -115,9 +119,10 @@ impl fmt::Display for BackupReport {
 ///
 /// # Errors
 ///
-/// Fails with [`ErrorKind::NotFound`](crate::ErrorKind::NotFound) if the repository does not have
-/// a commit. Fails with [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) if the log is
-/// not a log of backups this version writes, or `directory` is the store itself. Fails as the
+/// Fails as [`Records::state`] does, which for records in git is with
+/// [`ErrorKind::NotFound`](crate::ErrorKind::NotFound) if the repository does not have a commit.
+/// Fails with [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) if the log is not a
+/// log of backups this version writes, or `directory` is the store itself. Fails as the
 /// [`Store`] does when it cannot be listed or a whole batch failed, and with
 /// [`ErrorKind::Unavailable`](crate::ErrorKind::Unavailable) if another backup holds the
 /// directory, or the directory, the snapshot or the log cannot be written.
@@ -129,9 +134,7 @@ pub fn backup(
     let (repo, store) = (workspace.repo, workspace.store);
     let lock_dir = workspace.locations.lock_dir();
     let names = workspace.locations.names();
-    let commit = git(repo, &["rev-parse", "HEAD"])
-        .map_err(|e| error!(NotFound, source = e, "a backup is named for a commit"))?;
-    let commit = String::from_utf8_lossy(&commit).trim().to_owned();
+    let commit = workspace.records.state()?;
     let log = format!("{lock_dir}/{}", log::FILE);
     let old_log = Record::read_log(&repo.join(&log), &log, names)?;
     let backup = Directory::open(directory, store)?;
@@ -148,9 +151,9 @@ pub fn backup(
     let mut report = BackupReport {
         copied: copy.copied,
         failures: copy.failures,
-        lock_dir: None,
+        exported: None,
         snapshot: None,
-        uncommitted: false,
+        warning: None,
         log: None,
     };
     if !report.failures.is_empty() {
@@ -158,14 +161,10 @@ pub fn backup(
     }
     let day = Day::today()?;
 
-    report.lock_dir = Some(lock_dir.to_owned());
-    report.snapshot = Some(snapshot::take(backup.root(), repo, lock_dir, day, &commit)?);
-    let changes = git(
-        repo,
-        &["status", "--porcelain", "--", lock_dir, &format!(":!{log}")],
-    );
-    let changes = changes.map_err(|e| error!(Unavailable, source = e, "asking git for changes"))?;
-    report.uncommitted = !changes.is_empty();
+    let (snapshot, exported) = snapshot::take(backup.root(), workspace.records, day, &commit)?;
+    report.snapshot = Some(snapshot);
+    report.exported = Some(exported.shown);
+    report.warning = exported.warning;
 
     let record = Record {
         day,

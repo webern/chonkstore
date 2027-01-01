@@ -1,4 +1,4 @@
-//! Checking whether the store has everything the lock files name.
+//! Checking whether the store has everything the lock lines name.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -7,7 +7,9 @@ use super::{count, human_bytes};
 use crate::cache::Wanted;
 use crate::error::{Result, error};
 use crate::model::{ChonkName, CutPoint, Key, Kind, Listing, LockLine, Prefix, Sha256Hash};
-use crate::repo::LockFiles;
+#[cfg(doc)]
+use crate::records::Records;
+use crate::records::lines_of;
 use crate::survey::Workspace;
 
 /// What a [`check`] looked at and what it found wrong. Its `Display` is one line for each
@@ -106,8 +108,8 @@ impl Entry {
     }
 }
 
-/// Checks that the store of `workspace` has the listing of every line of every lock file in the
-/// working tree, and with `deep`, every object those listings name, at the size the listing
+/// Checks that the store of `workspace` has the listing of every lock line its records have now,
+/// and with `deep`, every object those listings name, at the size the listing
 /// gives. It does not change anything.
 ///
 /// A deep check also compares the size of each listing in the store with the size of the listing
@@ -119,7 +121,7 @@ impl Entry {
 ///
 /// # Errors
 ///
-/// Fails as [`LockFiles::read`] does when a lock file cannot be read, and as the
+/// Fails as [`Records::lines`] does when the lock lines cannot be read, and as the
 /// [`Store`](crate::Store) does when it cannot be asked or listed.
 ///
 /// A problem the check finds is not an error here: it is in the report, and
@@ -155,7 +157,7 @@ pub fn check(workspace: &Workspace<'_>, deep: bool) -> Result<CheckReport> {
     };
     let mut wanted = Vec::new();
     for line in &lines {
-        let lock = workspace.locations.lock_path(&line.chonk);
+        let lock = workspace.records.lines_shown(&line.chonk);
         if present.contains(&line.key()) {
             wanted.push(Wanted {
                 hash: line.line.listing,
@@ -177,12 +179,12 @@ pub fn check(workspace: &Workspace<'_>, deep: bool) -> Result<CheckReport> {
     Ok(report)
 }
 
-/// Every line of every lock file in the working tree of `workspace`.
+/// Every lock line the records of `workspace` have now.
 fn lock_lines(workspace: &Workspace<'_>) -> Result<Vec<Entry>> {
-    let locks = LockFiles::new(workspace.repo, workspace.locations, None)?;
+    let records = workspace.records;
     let mut lines = Vec::new();
-    for chonk in locks.chonks()? {
-        let lock = locks.read(&chonk)?;
+    for chonk in records.chonks(None)? {
+        let lock = lines_of(records, &chonk, None)?;
         lines.extend(lock.lines.into_iter().map(|(cut_point, line)| Entry {
             chonk: chonk.clone(),
             cut_point,

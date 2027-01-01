@@ -1,6 +1,6 @@
 //! Fetching: downloading parts of the store into the chonk tree.
 //!
-//! A fetch goes in three steps. [`Asked`] reads the lock files and the local index, and says which
+//! A fetch goes in three steps. [`Asked`] reads the lock lines and the local index, and says which
 //! listings are needed. With the listings read, it becomes a [`Plan`], which says what to do with
 //! every file the fetch touches. The plan is then carried out.
 
@@ -16,7 +16,6 @@ use self::plan::{Asked, Source};
 use super::{Progress, by_chonk, count};
 use crate::cache::Wanted;
 use crate::error::{Result, error};
-use crate::repo::LockFiles;
 use crate::survey::Workspace;
 
 /// What a [`fetch`] did. Its `Display` names each file that was left alone, one a line, and is
@@ -88,8 +87,9 @@ impl fmt::Display for FetchReport {
 /// every previously fetched file with no local edits is updated, or removed when the new listing
 /// does not have it, whether or not `paths` named it.
 ///
-/// With `rev`, only the requested files are fetched, from the listings the lock files of that
-/// commit name. The base of each cut point still comes from the lock file of the working tree, so
+/// With `rev`, only the requested files are fetched, from the listings the lock lines named at
+/// that revision, which for records in git is a commit. The base of each cut point still comes
+/// from the lock lines as they are now, so
 /// fetched bytes that differ from the current version count as local edits: a later fetch leaves
 /// them alone, and a publish would publish them.
 ///
@@ -100,8 +100,10 @@ impl fmt::Display for FetchReport {
 ///
 /// Fails with [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) if a path does not name
 /// a chonk, or if `rev` is given and a cut point has moved since it was fetched. Fails with
-/// [`ErrorKind::NotFound`](crate::ErrorKind::NotFound) if there is no such commit, no such chonk,
-/// or nothing at a path. Fails as the [`Store`](crate::Store) does when a whole batch failed, and
+/// [`ErrorKind::NotFound`](crate::ErrorKind::NotFound) if there is no such revision, no such
+/// chonk, or nothing at a path. Fails with
+/// [`ErrorKind::Unsupported`](crate::ErrorKind::Unsupported) if `rev` is given and the records of
+/// the workspace do not keep history. Fails as the [`Store`](crate::Store) does when a whole batch failed, and
 /// with [`ErrorKind::Unavailable`](crate::ErrorKind::Unavailable) if another chonkstore holds the
 /// lock of the worktree or the local index cannot be read or written.
 ///
@@ -113,13 +115,10 @@ pub fn fetch<S: AsRef<str>>(
     rev: Option<&str>,
     progress: &mut dyn FnMut(&Progress),
 ) -> Result<FetchReport> {
-    let (repo, locations) = (workspace.repo, workspace.locations);
+    let (records, locations) = (workspace.records, workspace.locations);
     let source = Source {
-        working: LockFiles::new(repo, locations, None)?,
-        at_rev: rev
-            .map(|rev| LockFiles::new(repo, locations, Some(rev)))
-            .transpose()?,
-        rev,
+        records,
+        at: rev.map(|rev| records.revision(rev)).transpose()?,
     };
     let tree = workspace.tree();
     let _lock = tree.lock()?;
