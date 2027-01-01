@@ -31,7 +31,7 @@ pub use chonkstore_storage::Uploaded;
 pub use local::LocalStore;
 pub use open::{StoreAddress, open, open_address};
 pub use opener::{GcloudOpener, Opener, Openers};
-pub use settings::{SETTINGS_FILE, STORE_ENV, Settings};
+pub use settings::{SETTINGS_FILE, Settings};
 pub(crate) use transfer::flush_all;
 pub use transfer::{Checked, Download, TransferError, Upload, place_all};
 
@@ -64,8 +64,8 @@ pub struct Stored {
 /// A store that signs in deals with an expired sign-in itself: it renews the sign-in and sends
 /// the transfer again. [`TransferError::Unauthorized`] means that did not help.
 ///
-/// A store written outside this crate downloads each key to [`Download::temp_path`] and hands
-/// the temp files to [`place_all`], which is the only way to make the [`Checked`] that
+/// A store written outside this crate downloads each key to the `temp` of its [`Download`] and
+/// hands the temp files to [`place_all`], which is the only way to make the [`Checked`] that
 /// [`Store::download`] answers with.
 pub trait Store {
     /// Which store this is, as `gs://<bucket>` or the canonical path of the directory of a local

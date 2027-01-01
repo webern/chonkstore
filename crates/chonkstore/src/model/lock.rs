@@ -89,7 +89,7 @@ impl LockFile {
         if lock.to_bytes() != bytes {
             return Err(error!(
                 InvalidInput,
-                "it is not in the one form chonkstore writes"
+                "it is not in the one form a lock file is written in"
             ));
         }
         Ok(lock)

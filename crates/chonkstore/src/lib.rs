@@ -17,11 +17,15 @@
 //! The chonk tree, [`ChonkTree`], is the directory of a worktree where the fetched files of each
 //! chonk are. It has a [`LocalIndex`] per chonk, which records what was fetched.
 //!
-//! A repository says where its lock files and its chonk tree are with [`Locations`].
+//! A repository says where its lock files and its chonk tree are with [`Locations`]. The
+//! locations also carry the [`Names`] the program goes by: a program that has this library inside
+//! it under a command of its own gives its names once, and the messages then name its command and
+//! its environment variable, and its worktrees keep the names they have on disk.
 //!
 //! The bytes are behind the [`Store`] trait. [`BucketStore`] keeps them in a bucket of a cloud
 //! storage service, and [`LocalStore`] in a directory. [`open`] gives the store that the
-//! [`Settings`] of a repository name, reached the way the `chonkstore` command reaches it.
+//! [`Settings`] of a repository name, or the one the environment variable of the program names,
+//! reached the way the `chonkstore` command reaches it.
 //!
 //! What reaches a bucket is chosen by the scheme of its address, such as `gs://`. An [`Opener`]
 //! builds the store for one scheme, and a program that has a storage service of its own, or its
@@ -137,18 +141,16 @@ pub use commands::{
 };
 pub use error::{Error, ErrorKind, Location, Result};
 pub use model::{
-    Checksum, ChonkName, ChonkPath, CutPattern, CutPoint, Cuts, DEFAULT_LOCK_DIR, DEFAULT_TREE_DIR,
-    Day, Description, FileEntry, FileSet, Key, Kind, ListedFile, Listing, Locations, LockFile,
-    LockLine, Part, Prefix, Query, Sha256Hash, Within, hash_files, hash_reader,
+    Checksum, ChonkName, ChonkPath, CutPattern, CutPoint, Cuts, DEFAULT_COMMAND, DEFAULT_LOCK_DIR,
+    DEFAULT_STATE_DIR, DEFAULT_STORE_ENV, DEFAULT_TEMP_SUFFIX, DEFAULT_TREE_DIR, Day, Description,
+    FileEntry, FileSet, Key, Kind, ListedFile, Listing, Locations, LockFile, LockLine, Names, Part,
+    Prefix, Query, Sha256Hash, Within, hash_files, hash_reader,
 };
 pub use repo::{LockFiles, repo_root};
 pub use store::{
     Advice, BucketStore, Checked, Download, GcloudOpener, LocalStore, Opener, Openers,
-    SETTINGS_FILE, STORE_ENV, Settings, Store, StoreAddress, Stored, TransferError, Upload,
-    Uploaded, open, open_address, place_all,
+    SETTINGS_FILE, Settings, Store, StoreAddress, Stored, TransferError, Upload, Uploaded, open,
+    open_address, place_all,
 };
 pub use survey::{Seen, Survey, Workspace, queries};
-pub use tree::{
-    ChonkTree, Fetched, FileLock, Found, LocalIndex, Modified, OnDisk, STATE_DIR, TEMP_SUFFIX,
-    Walked, walk,
-};
+pub use tree::{ChonkTree, Fetched, FileLock, Found, LocalIndex, Modified, OnDisk, Walked, walk};

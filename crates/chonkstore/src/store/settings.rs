@@ -9,8 +9,9 @@
 //! Every program that uses the store reads the file through [`Settings`], so that they agree on
 //! which store it is.
 //!
-//! A person who is trying something out sets the environment variable [`STORE_ENV`] to work
-//! somewhere else. [`StoreAddress::choose`](super::StoreAddress::choose) reads both.
+//! A person who is trying something out sets an environment variable to work somewhere else:
+//! the one the [`Names`](crate::Names) of the program name, which is `CHONKSTORE_STORE` for the
+//! `chonkstore` command. [`Openers::open`](super::Openers::open) reads both.
 
 use std::fs;
 use std::path::Path;
@@ -20,11 +21,6 @@ use toml::{Table, Value};
 
 use crate::error::{InContext, Result, error};
 use crate::model::Locations;
-
-/// The environment variable that names a store to use instead of the one in the settings: a
-/// directory, for a [`LocalStore`](super::LocalStore), or the address of a bucket, such as
-/// `gs://example-bucket/tmp/run-1`.
-pub const STORE_ENV: &str = "CHONKSTORE_STORE";
 
 /// The name of the settings file, which is in the lock directory. No chonk can be named `store`,
 /// because its description would be this file.
@@ -95,7 +91,9 @@ impl Settings {
     ///
     /// Fails with [`ErrorKind::NotFound`](crate::ErrorKind::NotFound) if the repository does not
     /// have a settings file, with [`ErrorKind::Unavailable`](crate::ErrorKind::Unavailable) if
-    /// the file cannot be read, and otherwise as [`Settings::parse`] does.
+    /// the file cannot be read, and otherwise as [`Settings::parse`] does. The message for a
+    /// missing file names the environment variable of the names that `locations` carry, as the
+    /// other way to say which store to use.
     pub fn load(repo: &Path, locations: &Locations) -> Result<Self> {
         let shown = Self::path(locations);
         let text = match fs::read_to_string(repo.join(&shown)) {
@@ -105,7 +103,8 @@ impl Settings {
                     NotFound,
                     source = e,
                     "there is no {shown}, which names the store. Write it, as `store = \
-                     \"gs://<bucket>\"`, or set {STORE_ENV}"
+                     \"gs://<bucket>\"`, or set {}",
+                    locations.names().store_env()
                 ));
             }
             Err(e) => return Err(error!(Unavailable, source = e, "reading {shown}")),
@@ -134,7 +133,7 @@ mod test {
 
     use super::Settings;
     use crate::ErrorKind;
-    use crate::model::Locations;
+    use crate::model::{Locations, Names};
 
     #[test]
     fn the_settings_name_the_store_by_address() -> Result<()> {
@@ -172,15 +171,15 @@ mod test {
     #[test]
     fn a_repository_without_settings_says_where_to_write_them() -> Result<()> {
         let dir = tempfile::tempdir()?;
-        let locations = Locations::new("data/locks", ".chonks")?;
+        let names = Names::new("ourtool chonk", "OURTOOL_STORE")?;
+        let locations = Locations::new("data/locks", ".chonks")?.with_names(names);
         let error = Settings::load(dir.path(), &locations)
             .err()
             .context("settings were read")?;
         assert_eq!(error.kind(), ErrorKind::NotFound);
-        assert!(
-            error.to_string().contains("data/locks/store.toml"),
-            "{error}"
-        );
+        let message = error.to_string();
+        assert!(message.contains("data/locks/store.toml"), "{message}");
+        assert!(message.ends_with("or set OURTOOL_STORE"), "{message}");
         Ok(())
     }
 }

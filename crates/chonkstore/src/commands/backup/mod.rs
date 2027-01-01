@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use self::log::Record;
 use super::{BATCH, Progress, count, counts, human_bytes};
 use crate::error::{InContext, Result, Traced, error};
-use crate::model::{Day, Key, Kind, Prefix};
+use crate::model::{Day, Key, Kind, Prefix, shared_temp_path};
 use crate::repo::git;
 use crate::store::{Download, LocalStore, Store, Stored, Uploaded};
 use crate::survey::Workspace;
@@ -157,11 +157,12 @@ pub fn backup(
 ) -> Result<BackupReport> {
     let (repo, store) = (workspace.repo, workspace.store);
     let lock_dir = workspace.locations.lock_dir();
+    let names = workspace.locations.names();
     let commit = git(repo, &["rev-parse", "HEAD"])
         .map_err(|e| error!(NotFound, source = e, "a backup is named for a commit"))?;
     let commit = String::from_utf8_lossy(&commit).trim().to_owned();
     let log = format!("{lock_dir}/{}", log::FILE);
-    let old_log = Record::read_log(&repo.join(&log), &log)?;
+    let old_log = Record::read_log(&repo.join(&log), &log, names)?;
     let backup = Backup::open(directory, store)?;
     let mut report = backup.copy_from(store, progress)?;
     if !report.failures.is_empty() {
@@ -186,7 +187,7 @@ pub fn backup(
         person: log::person(repo),
         destination: backup.store.identity(),
     };
-    record.append(&repo.join(&log), old_log)?;
+    record.append(&repo.join(&log), old_log, names)?;
     report.log = Some(log);
     Ok(report)
 }
@@ -252,7 +253,7 @@ impl Backup {
             Err(TryLockError::WouldBlock) => {
                 return Err(error!(
                     Unavailable,
-                    "another chonkstore is backing up into {shown}. Run one at a time"
+                    "another backup into {shown} is running. Run one at a time"
                 ));
             }
             Err(TryLockError::Error(e)) => {
@@ -383,10 +384,12 @@ impl Backup {
         let requests = batch
             .iter()
             .map(|stored| {
+                let destination = self.store.temp_path(&stored.key)?;
                 Ok(Download {
                     key: stored.key,
                     size: Some(stored.size),
-                    destination: self.store.temp_path(&stored.key)?,
+                    temp: shared_temp_path(&destination),
+                    destination,
                     // `put_checked` flushes the whole batch before it puts any in place.
                     flush: false,
                 })

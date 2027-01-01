@@ -13,11 +13,11 @@ use super::publish;
 use crate::cache::{ListingCache, Wanted};
 use crate::commands::{fetch, status};
 use crate::error::error;
+use crate::model::DEFAULT_TEMP_SUFFIX as TEMP_SUFFIX;
 use crate::model::{ChonkName, CutPoint, Key, Kind, Prefix, Sha256Hash};
 use crate::store::{Checked, Download, LocalStore, Store, Stored, TransferError, Upload, Uploaded};
 use crate::survey::Workspace;
 use crate::tests::fixture::{Fixture, chain, commit_all, run_git};
-use crate::tree::TEMP_SUFFIX;
 
 const V1: [(&str, &[u8]); 5] = [
     ("work/meta.json", b"{}"),
@@ -107,7 +107,9 @@ fn listing(fixture: &Fixture, cut_point: &str) -> Result<Vec<String>> {
         what: format!("photos/{cut_point}"),
         lock: "chonkstore/photos.lock".to_owned(),
     };
-    let listings = fixture.cache.listings(&fixture.store, &[wanted])?;
+    let listings = fixture
+        .cache
+        .listings(&fixture.store, &[wanted], fixture.locations.names())?;
     let listing = listings.get(&line.listing).context("not read")?;
     Ok(listing.files.keys().map(ToString::to_string).collect())
 }

@@ -10,7 +10,7 @@ use std::time::UNIX_EPOCH;
 use super::temp::write_atomically;
 use crate::error::{InContext, Result, error};
 use crate::model::{
-    ChonkPath, CutPoint, ListedFile, Sha256Hash, body_lines, parse_count, split_field,
+    ChonkPath, CutPoint, ListedFile, Names, Sha256Hash, body_lines, parse_count, split_field,
 };
 
 const HEADER: &str = "# chonkstore index 1: the store line, base lines, then file lines\n";
@@ -173,14 +173,14 @@ impl LocalIndex {
     }
 
     /// Writes the index to `path` through a temp file beside it, so that an interruption leaves
-    /// either the old index or the new one.
+    /// either the old index or the new one. The temp file has the temp suffix of `names`.
     ///
     /// # Errors
     ///
     /// Fails with [`ErrorKind::Unavailable`](crate::ErrorKind::Unavailable) if the directory
     /// cannot be created or the file cannot be written.
-    pub fn save(&self, path: &Path) -> Result<()> {
-        write_atomically(path, &self.to_bytes())
+    pub fn save(&self, path: &Path, names: &Names) -> Result<()> {
+        write_atomically(path, &self.to_bytes(), names)
     }
 
     /// The cut point that owns the file at `path`: the deepest of this index's bases, and of
@@ -223,7 +223,7 @@ mod test {
     use anyhow::Result;
 
     use super::{Fetched, HEADER, LocalIndex, Modified};
-    use crate::model::{ChonkPath, CutPoint, ListedFile, Sha256Hash};
+    use crate::model::{ChonkPath, CutPoint, ListedFile, Names, Sha256Hash};
 
     #[test]
     fn saves_and_loads() -> Result<()> {
@@ -250,7 +250,7 @@ mod test {
         };
         index.files.insert(ChonkPath::new("a b/c d.txt")?, fetched);
         index.files.insert(ChonkPath::new("README")?, fetched);
-        index.save(&path)?;
+        index.save(&path, &Names::default())?;
         assert_eq!(LocalIndex::load(&path)?, index);
         // Only the index is left in its directory: the temp file was renamed into place.
         let names: Vec<_> = fs::read_dir(dir.path().join(".chonkstore"))?

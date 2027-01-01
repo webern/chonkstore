@@ -106,7 +106,7 @@ pub fn ls(
             |rev| format!("{lock_path} at commit {rev}"),
         ),
     };
-    let listings = cache.listings(store.as_ref(), &[wanted])?;
+    let listings = cache.listings(store.as_ref(), &[wanted], locations.names())?;
     let listing = listings
         .get(&below.line.listing)
         .ok_or_else(|| error!(Bug, "the listing of {chonk}/{cut_point} was not read"))?;

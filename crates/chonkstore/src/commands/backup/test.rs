@@ -448,10 +448,7 @@ fn one_backup_at_a_time() -> Result<()> {
         .err()
         .context("it opened")?;
     let message = error.to_string();
-    assert!(
-        message.contains("another chonkstore is backing up"),
-        "{message}"
-    );
+    assert!(message.contains("another backup into"), "{message}");
     drop(held);
     Backup::open(&dir, &fixture.store)?;
     Ok(())

@@ -11,32 +11,32 @@ use std::path::{Path, PathBuf};
 use std::process;
 
 pub use index::{Fetched, LocalIndex, Modified};
-pub use temp::TEMP_SUFFIX;
-pub(crate) use temp::{temp_name, write_atomically};
+pub(crate) use temp::write_atomically;
 #[cfg(test)]
 pub(crate) use walk::scan;
 pub use walk::{Found, Walked, walk};
 
 use crate::error::{Result, error};
-use crate::model::{ChonkName, ChonkPath, ListedFile, Locations, hash_files};
-
-/// The hidden directory of a chonk tree where chonkstore keeps its records: the local index of
-/// each chonk, and the file the worktree's lock is held on.
-///
-/// No chonk can have this name, because a chonk's name may not start with `.`.
-pub const STATE_DIR: &str = ".chonkstore";
+use crate::model::{ChonkName, ChonkPath, ListedFile, Locations, Names, hash_files};
 
 /// The chonk tree of one worktree.
 ///
-/// A chonk's files are at `<tree>/<chonk>/<path>`, and its local index at
-/// `<tree>/.chonkstore/<chonk>.index`, where `<tree>` is the chonk tree directory that the
-/// caller's [`Locations`] name, `.chonks` unless they say otherwise.
+/// A chonk's files are at `<tree>/<chonk>/<path>`, where `<tree>` is the chonk tree directory that
+/// the caller's [`Locations`] name, `.chonks` unless they say otherwise.
+///
+/// The records of the tree are in its record directory, `<tree>/<records>/`: the local index of
+/// each chonk, `<chonk>.index`, and the file the lock of the worktree is held on. `<records>` is
+/// the record directory of the [`Names`] the locations carry, `.chonkstore` unless they say
+/// otherwise. No chonk can have that name, because the name of a chonk may not start with `.`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChonkTree {
     /// The chonk tree's directory on disk.
     root: PathBuf,
     /// The chonk tree's directory relative to the top of the worktree, as messages show it.
     shown: String,
+    /// The names the program goes by, which say what the record directory and the temp files of
+    /// the tree are called.
+    names: Names,
 }
 
 /// What is on disk where a chonk's file belongs.
@@ -59,7 +59,14 @@ impl ChonkTree {
         Self {
             root,
             shown: locations.tree_dir().to_owned(),
+            names: locations.names().clone(),
         }
+    }
+
+    /// The names the program goes by, as the locations the tree was made from carry them.
+    #[must_use]
+    pub fn names(&self) -> &Names {
+        &self.names
     }
 
     /// The chonk tree's directory on disk.
@@ -68,10 +75,11 @@ impl ChonkTree {
         &self.root
     }
 
-    /// The directory on disk where chonkstore keeps its records: [`STATE_DIR`] in the chonk tree.
+    /// The record directory on disk: the directory in the chonk tree that holds the local index
+    /// of each chonk and the file the lock of the worktree is held on.
     #[must_use]
     pub fn state_dir(&self) -> PathBuf {
-        self.root.join(STATE_DIR)
+        self.root.join(self.names.state_dir())
     }
 
     /// Where the file at `path` in `chonk` is on disk.
@@ -98,7 +106,7 @@ impl ChonkTree {
     /// The local index of `chonk` as messages show it, as `.chonks/.chonkstore/photos.index`.
     #[must_use]
     pub fn index_shown(&self, chonk: &ChonkName) -> String {
-        format!("{}/{STATE_DIR}/{chonk}.index", self.shown)
+        format!("{}/{}/{chonk}.index", self.shown, self.names.state_dir())
     }
 
     /// Where the chonk's files are on disk.
@@ -110,9 +118,10 @@ impl ChonkTree {
     /// Takes the worktree's lock, which every command that writes to the chonk tree or a local
     /// index holds while it runs, so that two at once cannot lose each other's records.
     ///
-    /// It is an operating-system lock on the file `lock` in [`STATE_DIR`], which holds the id of
-    /// the process that took it, for the message another one gets. The operating system lets go of
-    /// the lock when the process ends, however it ends, so the file left behind is harmless.
+    /// It is an operating-system lock on the file `lock` in the record directory, which holds the
+    /// id of the process that took it, for the message another one gets. The operating system
+    /// lets go of the lock when the process ends, however it ends, so the file left behind is
+    /// harmless.
     ///
     /// # Errors
     ///
@@ -120,7 +129,7 @@ impl ChonkTree {
     /// holds the lock, or if the lock file cannot be created, locked or written.
     pub fn lock(&self) -> Result<FileLock> {
         let dir = self.state_dir();
-        let shown = format!("{}/{STATE_DIR}/lock", self.shown);
+        let shown = format!("{}/{}/lock", self.shown, self.names.state_dir());
         fs::create_dir_all(&dir)
             .map_err(|e| error!(Unavailable, source = e, "creating {}", dir.display()))?;
         let path = dir.join("lock");
@@ -137,8 +146,9 @@ impl ChonkTree {
                 let holder = fs::read_to_string(&path).unwrap_or_default();
                 return Err(error!(
                     Unavailable,
-                    "another chonkstore (process {}) is fetching, publishing or dropping in this \
-                     worktree. Run one at a time",
+                    "another {} (process {}) is fetching, publishing or dropping in this worktree. \
+                     Run one at a time",
+                    self.names.command(),
                     holder.trim()
                 ));
             }
@@ -173,7 +183,7 @@ impl ChonkTree {
     ///
     /// Fails as [`LocalIndex::save`] does.
     pub fn save_index(&self, chonk: &ChonkName, index: &LocalIndex) -> Result<()> {
-        index.save(&self.index_path(chonk))
+        index.save(&self.index_path(chonk), &self.names)
     }
 
     /// What is on disk at each of `files` in `chonk`, one answer per file, in order.
@@ -304,9 +314,9 @@ mod test {
 
     use anyhow::Result;
 
-    use super::{ChonkTree, Fetched, Modified, OnDisk, STATE_DIR};
+    use super::{ChonkTree, Fetched, Modified, OnDisk};
     use crate::ErrorKind;
-    use crate::model::{ChonkName, ChonkPath, ListedFile, Locations, Sha256Hash};
+    use crate::model::{ChonkName, ChonkPath, ListedFile, Locations, Names, Sha256Hash};
 
     fn listed(bytes: &[u8]) -> ListedFile {
         ListedFile {
@@ -332,9 +342,7 @@ mod test {
         assert_eq!(tree.shown(&chonk, &path), ".chonks/photos/album/meta.json");
         assert_eq!(
             tree.index_path(&chonk),
-            Path::new("/work/.chonks")
-                .join(STATE_DIR)
-                .join("photos.index")
+            Path::new("/work/.chonks/.chonkstore/photos.index")
         );
         assert_eq!(tree.index_shown(&chonk), ".chonks/.chonkstore/photos.index");
 
@@ -345,6 +353,15 @@ mod test {
             tree.index_shown(&chonk),
             "data/tree/.chonkstore/photos.index"
         );
+
+        // A program that goes by other names has its own record directory.
+        let names = Names::default().with_state_dir(".ourtool")?;
+        let tree = ChonkTree::new(worktree, &Locations::default().with_names(names));
+        assert_eq!(
+            tree.index_path(&chonk),
+            Path::new("/work/.chonks/.ourtool/photos.index")
+        );
+        assert_eq!(tree.index_shown(&chonk), ".chonks/.ourtool/photos.index");
         Ok(())
     }
 

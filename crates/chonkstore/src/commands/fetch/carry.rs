@@ -8,9 +8,9 @@ use super::plan::Target;
 use super::{FetchReport, LeftAlone};
 use crate::commands::{BATCH, Progress};
 use crate::error::{Result, error};
-use crate::model::{ChonkName, ChonkPath, CutPoint, Key, Kind, ListedFile};
+use crate::model::{ChonkName, ChonkPath, CutPoint, Key, Kind, ListedFile, Names};
 use crate::store::{Download, Store};
-use crate::tree::{ChonkTree, Fetched, LocalIndex, Modified, TEMP_SUFFIX};
+use crate::tree::{ChonkTree, Fetched, LocalIndex, Modified};
 
 /// A file to download.
 pub(super) struct ToDownload {
@@ -148,7 +148,7 @@ impl Plan {
             })
             .collect();
         for dir in &dirs {
-            sweep_temp_files(dir);
+            sweep_temp_files(dir, self.tree.names());
         }
     }
 
@@ -197,6 +197,7 @@ impl Plan {
                     hash: download.file.hash,
                 },
                 size: Some(download.file.size),
+                temp: self.tree.names().temp_path(&destination),
                 destination,
                 flush: true,
             });
@@ -253,15 +254,15 @@ impl Plan {
     }
 }
 
-/// Removes the temp files that an interrupted fetch left in `dir`. They are named so that nothing
-/// else ends in [`TEMP_SUFFIX`], and a walk of the chonk tree passes over them, but nothing would
+/// Removes the temp files that an interrupted fetch left in `dir`, which are the files whose names
+/// end in the temp suffix of `names`. A walk of the chonk tree passes over them, but nothing would
 /// ever remove them otherwise.
-fn sweep_temp_files(dir: &Path) {
+fn sweep_temp_files(dir: &Path, names: &Names) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
-        let is_temp = entry.file_name().to_string_lossy().ends_with(TEMP_SUFFIX);
+        let is_temp = names.is_temp(&entry.file_name().to_string_lossy());
         if is_temp && entry.file_type().is_ok_and(|kind| kind.is_file()) {
             let _ = fs::remove_file(entry.path());
         }

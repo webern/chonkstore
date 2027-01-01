@@ -129,7 +129,9 @@ pub fn fetch<S: AsRef<str>>(
         asked.push(Asked::new(workspace, &source, chonk, &queries)?);
     }
     let wanted: Vec<Wanted> = asked.iter().flat_map(Asked::listings_wanted).collect();
-    let listings = workspace.cache.listings(workspace.store, &wanted)?;
+    let listings = workspace
+        .cache
+        .listings(workspace.store, &wanted, locations.names())?;
     let mut plans = asked
         .into_iter()
         .map(|asked| asked.plan(&listings))

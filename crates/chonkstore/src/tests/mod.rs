@@ -2,4 +2,5 @@
 //! modules share. A test of one module is beside it.
 
 mod determinism;
+mod embedded;
 pub(crate) mod fixture;

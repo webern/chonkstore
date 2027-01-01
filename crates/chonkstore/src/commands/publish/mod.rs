@@ -16,7 +16,7 @@ use crate::model::{ChonkName, ChonkPath, Key, Kind, Listing, Sha256Hash, hash_re
 use crate::repo::git;
 use crate::store::{Store, Upload};
 use crate::survey::{Survey, Workspace, queries};
-use crate::tree::{ChonkTree, temp_name, write_atomically};
+use crate::tree::{ChonkTree, write_atomically};
 
 /// What a [`publish`] did. Its `Display` is a line for each chonk, and then what to commit.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -141,7 +141,11 @@ pub fn publish(
     for survey in &mut surveys {
         let lock_path = workspace.locations.lock_path(&survey.chonk);
         if survey.lock != survey.old {
-            write_atomically(&repo.join(&lock_path), &survey.lock.to_bytes())?;
+            write_atomically(
+                &repo.join(&lock_path),
+                &survey.lock.to_bytes(),
+                tree.names(),
+            )?;
             report.rewritten.push(lock_path.clone());
             written.push(lock_path);
             written.push(workspace.locations.description_path(&survey.chonk));
@@ -308,10 +312,11 @@ fn crc32c_of(disk: &Path, hash: Sha256Hash, shown: &str) -> Result<Crc32c> {
     Ok(entry.checksum)
 }
 
-/// Uploads the listing of every lock line that changes, through temp files in the state
+/// Uploads the listing of every lock line that changes, through temp files in the record
 /// directory of the chonk tree, and keeps each in the listing cache.
 fn upload_listings(surveys: &[Survey], workspace: &Workspace<'_>) -> Result<()> {
-    let dir = workspace.tree().state_dir();
+    let tree = workspace.tree();
+    let dir = tree.state_dir();
     fs::create_dir_all(&dir)
         .map_err(|e| error!(Unavailable, source = e, "creating {}", dir.display()))?;
     let listings: BTreeMap<Sha256Hash, &Listing> = surveys
@@ -320,7 +325,7 @@ fn upload_listings(surveys: &[Survey], workspace: &Workspace<'_>) -> Result<()> 
         .map(|listing| (listing.hash(), listing))
         .collect();
     let mut written = Vec::new();
-    let outcome = send_listings(&dir, &listings, workspace.store, &mut written);
+    let outcome = send_listings(&tree, &listings, workspace.store, &mut written);
     for temp in written {
         let _ = fs::remove_file(temp);
     }
@@ -332,10 +337,10 @@ fn upload_listings(surveys: &[Survey], workspace: &Workspace<'_>) -> Result<()> 
     Ok(())
 }
 
-/// Writes each of `listings` to a temp file in `dir`, whose path is added to `written` so that the
-/// caller can remove it, and uploads them all to `store`.
+/// Writes each of `listings` to a temp file in the record directory of `tree`, whose path is added
+/// to `written` so that the caller can remove it, and uploads them all to `store`.
 fn send_listings(
-    dir: &Path,
+    tree: &ChonkTree,
     listings: &BTreeMap<Sha256Hash, &Listing>,
     store: &dyn Store,
     written: &mut Vec<PathBuf>,
@@ -343,7 +348,7 @@ fn send_listings(
     let mut requests = Vec::new();
     for (hash, listing) in listings {
         let bytes = listing.to_bytes();
-        let source = dir.join(temp_name("listing"));
+        let source = tree.names().temp_path(&tree.state_dir().join("listing"));
         written.push(source.clone());
         fs::write(&source, &bytes)
             .map_err(|e| error!(Unavailable, source = e, "writing {}", source.display()))?;

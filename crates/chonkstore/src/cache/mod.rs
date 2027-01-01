@@ -9,9 +9,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::error::{Error, ErrorKind, InContext, Result, error};
-use crate::model::{Key, Kind, Listing, Sha256Hash};
-use crate::store::{Download, STORE_ENV, Store, TransferError};
-use crate::tree::temp_name;
+use crate::model::{Key, Kind, Listing, Names, Sha256Hash, shared_temp_path};
+use crate::store::{Download, Store, TransferError};
 
 /// The listings of one store that this machine has read, in `~/.cache/chonkstore/<store>/`, or
 /// the same below `$XDG_CACHE_HOME` when that is set.
@@ -83,6 +82,10 @@ impl ListingCache {
 
     /// The listings `wanted` names, from the cache, or downloaded from `store` into it.
     ///
+    /// `names` are the names the program goes by. The message for a listing the store lacks names
+    /// their environment variable, since a variable that points at another store is one way to
+    /// get there.
+    ///
     /// # Errors
     ///
     /// Fails with [`ErrorKind::NotFound`] if the store lacks one of the listings, and names what
@@ -94,6 +97,7 @@ impl ListingCache {
         &self,
         store: &dyn Store,
         wanted: &[Wanted],
+        names: &Names,
     ) -> Result<BTreeMap<Sha256Hash, Listing>> {
         let hashes: BTreeSet<Sha256Hash> = wanted.iter().map(|wanted| wanted.hash).collect();
         let mut found = BTreeMap::new();
@@ -109,7 +113,7 @@ impl ListingCache {
         let outcomes = store
             .download(&downloads)
             .in_context(|| "downloading listings from the store")?;
-        let mut missing = Missing::default();
+        let mut missing = Missing::new(names);
         for (request, outcome) in downloads.iter().zip(outcomes) {
             let hash = request.key.hash;
             match outcome {
@@ -158,6 +162,7 @@ impl ListingCache {
                 hash,
             },
             size: None,
+            temp: shared_temp_path(&path),
             destination: path,
             // A copy lost or torn by a crash fails its hash check and is downloaded again.
             flush: false,
@@ -180,7 +185,7 @@ impl ListingCache {
         let dir = path.parent().unwrap_or(&self.root);
         fs::create_dir_all(dir)
             .map_err(|e| error!(Unavailable, source = e, "creating {}", dir.display()))?;
-        let temp = dir.join(temp_name(&listing.hash().to_string()));
+        let temp = shared_temp_path(&path);
         let written = fs::write(&temp, listing.to_bytes()).and_then(|()| fs::rename(&temp, &path));
         if written.is_err() {
             let _ = fs::remove_file(&temp);
@@ -191,13 +196,23 @@ impl ListingCache {
 
 /// The listings a store did not give, each as a line of the message, and whether every one of
 /// them is a listing the store does not have.
-#[derive(Default)]
-struct Missing {
+struct Missing<'a> {
     lines: Vec<String>,
     another_failure: bool,
+    /// The environment variable that names a store to use instead of the one in the settings.
+    store_env: &'a str,
 }
 
-impl Missing {
+impl<'a> Missing<'a> {
+    /// No listings yet, for a program that goes by `names`.
+    fn new(names: &'a Names) -> Self {
+        Self {
+            lines: Vec::new(),
+            another_failure: false,
+            store_env: names.store_env(),
+        }
+    }
+
     /// Notes that the listing whose hash is `hash` was not downloaded, because of `error`. The
     /// entries of `wanted` say what needs it.
     fn add(&mut self, hash: Sha256Hash, wanted: &[Wanted], error: &TransferError) {
@@ -210,7 +225,8 @@ impl Missing {
         if matches!(error, TransferError::NotFound) {
             self.lines.push(format!(
                 "the store has no listing {hash}, which {needs} names. Either the lock file was \
-                 committed without a publish, or {STORE_ENV} points at another store"
+                 committed without a publish, or {} points at another store",
+                self.store_env
             ));
         } else {
             self.another_failure = true;
@@ -271,7 +287,7 @@ mod test {
 
     use super::{ListingCache, Wanted, cache_home};
     use crate::ErrorKind;
-    use crate::model::{ChonkPath, Key, Kind, ListedFile, Listing, Sha256Hash};
+    use crate::model::{ChonkPath, Key, Kind, ListedFile, Listing, Names, Sha256Hash};
     use crate::store::{LocalStore, Store, Upload};
 
     #[test]
@@ -322,11 +338,12 @@ mod test {
             what: "photos/album-a".to_owned(),
             lock: "chonkstore/photos.lock".to_owned(),
         };
+        let names = Names::new("ourtool chonk", "OURTOOL_STORE")?;
 
         let cache = ListingCache::new(&dir.path().join("caches"), &store);
         assert_eq!(
             cache
-                .listings(&store, &[wanted(hash), wanted(hash)])?
+                .listings(&store, &[wanted(hash), wanted(hash)], &names)?
                 .get(&hash),
             Some(&listing)
         );
@@ -336,30 +353,30 @@ mod test {
         // Served from the cache: an empty store does not matter.
         let empty = LocalStore::new(dir.path().join("empty"));
         assert_eq!(
-            cache.listings(&empty, &[wanted(hash)])?.get(&hash),
+            cache.listings(&empty, &[wanted(hash)], &names)?.get(&hash),
             Some(&listing)
         );
         // But the empty store has a cache of its own, which lacks the listing, as the store does.
         let other = ListingCache::new(&dir.path().join("caches"), &empty);
         assert_ne!(other.root(), cache.root());
-        assert!(other.listings(&empty, &[wanted(hash)]).is_err());
+        assert!(other.listings(&empty, &[wanted(hash)], &names).is_err());
 
         fs::write(&cached, b"damaged")?;
         assert_eq!(
-            cache.listings(&store, &[wanted(hash)])?.get(&hash),
+            cache.listings(&store, &[wanted(hash)], &names)?.get(&hash),
             Some(&listing)
         );
         assert_eq!(fs::read(&cached)?, listing.to_bytes());
 
         fs::remove_dir_all(cache.root())?;
         assert_eq!(
-            cache.listings(&store, &[wanted(hash)])?.get(&hash),
+            cache.listings(&store, &[wanted(hash)], &names)?.get(&hash),
             Some(&listing)
         );
 
         let missing = Sha256Hash::of_bytes(b"never published");
         let error = cache
-            .listings(&store, &[wanted(missing)])
+            .listings(&store, &[wanted(missing)], &names)
             .err()
             .context("it was found")?;
         assert_eq!(error.kind(), ErrorKind::NotFound);
@@ -368,7 +385,10 @@ mod test {
             message.contains("which photos/album-a, in chonkstore/photos.lock names"),
             "{message}"
         );
-        assert!(message.contains("committed without a publish"), "{message}");
+        assert!(
+            message.contains("committed without a publish, or OURTOOL_STORE points at another"),
+            "{message}"
+        );
         Ok(())
     }
 
@@ -385,7 +405,7 @@ mod test {
             what: "photos/.".to_owned(),
             lock: "chonkstore/photos.lock".to_owned(),
         };
-        let read = cache.listings(&empty, &[wanted])?;
+        let read = cache.listings(&empty, &[wanted], &Names::default())?;
         assert_eq!(read.get(&listing.hash()), Some(&listing));
         Ok(())
     }
