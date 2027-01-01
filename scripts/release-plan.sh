@@ -352,7 +352,7 @@ evaluate() {
     ev_why=""
     commit=$(find_bump "$2")
     if [ -n "$commit" ] && [ "$(git log -1 --format=%s "$commit")" = "chore: release $version" ]; then
-        ev_kind=continue
+        ev_kind="continue"
         ev_bump=$commit
     elif may_follow "$on_main" "$2"; then
         ev_kind=fresh
@@ -559,9 +559,9 @@ if [ -z "$tagged" ]; then push_tag=true; fi
 if [ -z "$bump" ]; then
     mode=fresh
 elif [ -z "$crates_left" ] && [ "$push_tag" = false ] && [ "$github_release" = false ]; then
-    mode=done
+    mode="done"
 else
-    mode=continue
+    mode="continue"
 fi
 
 prerelease=false
@@ -592,7 +592,7 @@ fi
     else
         echo "- Done: the release commit $bump is on $branch."
     fi
-    if [ "$mode" != done ]; then
+    if [ "$mode" != "done" ]; then
         if [ -n "$crates_left" ]; then
             echo "- To do: publish on crates.io: $crates_left."
         else
