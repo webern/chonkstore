@@ -19,7 +19,11 @@ TEST_SCOPE := $(if $(CRATE),--package $(CRATE),--workspace)
 # home, which keeps the crates they download shared between checkouts.
 # Renovate moves each version, and finds it by the comment above it, so a new
 # tool needs one. It finds deslag's in .agents/deslag.toml.
+# actionlint and shellcheck are not on crates.io: scripts/fetch-release-tool.sh
+# downloads the binaries of their GitHub releases into the same bin directory.
 TOOLS_CARGO_HOME := $(CURDIR)/.cargo-home
+# renovate: datasource=github-releases depName=rhysd/actionlint versioning=semver extractVersion=^v(?<version>.+)$
+ACTIONLINT_VERSION := 1.7.12
 # renovate: datasource=crate depName=ast-grep versioning=semver
 AST_GREP_VERSION := 0.51.4
 # renovate: datasource=crate depName=cargo-deny versioning=semver
@@ -29,30 +33,37 @@ CARGO_MACHETE_VERSION := 0.9.2
 # renovate: datasource=crate depName=cargo-sort versioning=semver
 CARGO_SORT_VERSION := 2.1.5
 DESLAG_VERSION := $(shell sed -n 's/^deslag_version = "\(.*\)"$$/\1/p' .agents/deslag.toml)
+# renovate: datasource=github-releases depName=koalaman/shellcheck versioning=semver extractVersion=^v(?<version>.+)$
+SHELLCHECK_VERSION := 0.12.0
 # renovate: datasource=crate depName=typos-cli versioning=semver
 TYPOS_VERSION := 1.53.0
 
+ACTIONLINT := $(TOOLS_CARGO_HOME)/bin/actionlint
 AST_GREP := $(TOOLS_CARGO_HOME)/bin/ast-grep
 CARGO_DENY := $(TOOLS_CARGO_HOME)/bin/cargo-deny
 CARGO_MACHETE := $(TOOLS_CARGO_HOME)/bin/cargo-machete
 CARGO_SORT := $(TOOLS_CARGO_HOME)/bin/cargo-sort
 DESLAG := $(TOOLS_CARGO_HOME)/bin/deslag
+SHELLCHECK := $(TOOLS_CARGO_HOME)/bin/shellcheck
 TYPOS := $(TOOLS_CARGO_HOME)/bin/typos
 
 # One stamp per installed tool, named <crate>@<version>.
 TOOL_STAMPS := $(TOOLS_CARGO_HOME)/.stamps
+ACTIONLINT_STAMP := $(TOOL_STAMPS)/actionlint@$(ACTIONLINT_VERSION)
 AST_GREP_STAMP := $(TOOL_STAMPS)/ast-grep@$(AST_GREP_VERSION)
 CARGO_DENY_STAMP := $(TOOL_STAMPS)/cargo-deny@$(CARGO_DENY_VERSION)
 CARGO_MACHETE_STAMP := $(TOOL_STAMPS)/cargo-machete@$(CARGO_MACHETE_VERSION)
 CARGO_SORT_STAMP := $(TOOL_STAMPS)/cargo-sort@$(CARGO_SORT_VERSION)
 DESLAG_STAMP := $(TOOL_STAMPS)/deslag@$(DESLAG_VERSION)
+SHELLCHECK_STAMP := $(TOOL_STAMPS)/shellcheck@$(SHELLCHECK_VERSION)
 TYPOS_STAMP := $(TOOL_STAMPS)/typos-cli@$(TYPOS_VERSION)
 
 .PHONY: help \
         build build-release \
         test test-fast test-release test-slow \
-        check check-ast-grep check-clippy check-deny check-deslag check-doc check-fmt \
-        check-library check-machete check-msrv check-publish check-toml check-typos \
+        check check-actions check-ast-grep check-clippy check-deny check-deslag check-doc \
+        check-fmt check-library check-machete check-msrv check-publish check-shell check-toml \
+        check-typos \
         clean clean-build clean-tools \
         ci \
         fetch-tools \
@@ -67,7 +78,8 @@ help:
 	@echo "test-release   run the tests of the release scripts, in repositories made for them"
 	@echo "test-slow      run the tests marked #[ignore], which are the slow ones"
 	@echo "check          run every check that gates CI: fmt, toml, clippy, library, ast-grep,"
-	@echo "               deny, machete, doc, typos, deslag"
+	@echo "               deny, machete, doc, typos, deslag, shell, actions"
+	@echo "check-actions  lint the GitHub workflows with actionlint, and their scripts with shellcheck"
 	@echo "check-ast-grep run the custom lints in lints/, and their test cases"
 	@echo "check-clippy   clippy with warnings denied, tests included"
 	@echo "check-deny     check dependencies for advisories, licenses and sources; needs the network"
@@ -79,6 +91,7 @@ help:
 	@echo "check-msrv     cargo check on the rust-version in Cargo.toml; installs that toolchain,"
 	@echo "               so not part of check"
 	@echo "check-publish  cargo publish --dry-run of every crate; slow, so not part of check"
+	@echo "check-shell    lint the scripts in scripts/ with shellcheck"
 	@echo "check-toml     check that every Cargo.toml is sorted and formatted"
 	@echo "check-typos    spell check the tree"
 	@echo "clean          remove everything make created"
@@ -129,7 +142,11 @@ test-slow: preflight
 # check
 
 check: check-fmt check-toml check-clippy check-library check-ast-grep check-deny check-machete \
-       check-doc check-typos check-deslag
+       check-doc check-typos check-deslag check-shell check-actions
+
+# actionlint hands the script of each `run` step to shellcheck.
+check-actions: $(ACTIONLINT_STAMP) $(SHELLCHECK_STAMP)
+	$(ACTIONLINT) -shellcheck $(SHELLCHECK)
 
 # The custom lints: sgconfig.yml names the rules, and each rule has test
 # cases that show what it catches and what it lets through.
@@ -175,6 +192,10 @@ check-publish: preflight
 	cargo publish $(CARGO_FLAGS) --workspace --dry-run --all-features
 
 # cargo-sort reads its settings from tomlfmt.toml.
+# -x follows a script that another one sources.
+check-shell: $(SHELLCHECK_STAMP)
+	$(SHELLCHECK) -x $(SCRIPTS)/*.sh
+
 check-toml: $(CARGO_SORT_STAMP)
 	$(CARGO_SORT) --workspace --check --check-format .
 
@@ -200,8 +221,16 @@ clean-tools:
 ci: CARGO_FLAGS += --locked
 ci: preflight check build test-fast
 
-fetch-tools: $(AST_GREP_STAMP) $(CARGO_DENY_STAMP) $(CARGO_MACHETE_STAMP) $(CARGO_SORT_STAMP) \
-             $(DESLAG_STAMP) $(TYPOS_STAMP)
+fetch-tools: $(ACTIONLINT_STAMP) $(AST_GREP_STAMP) $(CARGO_DENY_STAMP) $(CARGO_MACHETE_STAMP) \
+             $(CARGO_SORT_STAMP) $(DESLAG_STAMP) $(SHELLCHECK_STAMP) $(TYPOS_STAMP)
+
+# The two that are downloaded. These rules are exact, so make prefers them to
+# the pattern below, which installs from crates.io.
+$(ACTIONLINT_STAMP) $(SHELLCHECK_STAMP): | preflight
+	@mkdir -p $(TOOL_STAMPS)
+	@rm -f $(TOOL_STAMPS)/$(firstword $(subst @, ,$(@F)))@*
+	@$(SCRIPTS)/fetch-release-tool.sh $(subst @, ,$(@F)) $(TOOLS_CARGO_HOME)/bin
+	@touch $@
 
 # The stamp of any other version goes first, so that going back to that version
 # installs it again.
