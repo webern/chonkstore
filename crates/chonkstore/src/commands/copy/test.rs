@@ -1,0 +1,230 @@
+//! Copies between local stores, with no network.
+
+use std::fs;
+use std::path::Path;
+
+use anyhow::{Context, Result};
+
+use super::{BATCH, BATCH_BYTES, Directory, batches, copy_into_directory, copy_store};
+use crate::cache::ListingCache;
+use crate::commands::fetch;
+use crate::model::{Key, Kind, Prefix, Sha256Hash};
+use crate::store::{LocalStore, Store, Stored};
+use crate::survey::Workspace;
+use crate::tests::fixture::{Fixture, Flaky, chain};
+
+const V1: [(&str, &[u8]); 3] = [
+    ("work/meta.json", b"{}"),
+    ("work/pages/p1.jpg", b"page one"),
+    ("README", b"hello"),
+];
+
+/// Copies `from` into `to` through the staging directory `staging`, and gives what the
+/// `chonkstore` command would print: each line of progress, then the report.
+fn copy(from: &dyn Store, to: &dyn Store, staging: &Path) -> Result<String> {
+    let mut out = String::new();
+    let report = copy_store(from, to, staging, &mut |progress| {
+        out.push_str(&progress.to_string());
+        out.push('\n');
+    });
+    let report = report.map_err(|error| anyhow::anyhow!(chain(&error)))?;
+    out.push_str(&report.to_string());
+    Ok(out)
+}
+
+/// Everything in `store`, objects and then listings.
+fn all_keys(store: &dyn Store) -> Result<Vec<Stored>> {
+    let mut all = Vec::new();
+    for kind in [Kind::Object, Kind::Listing] {
+        all.extend(store.list(Prefix { kind, shard: None })?);
+    }
+    Ok(all)
+}
+
+/// A store is lost and rebuilt from a backup directory, through a staging directory as a bucket
+/// is, and a fresh worktree fetches every file from it. The copy does not leave a file in the
+/// staging directory, and a second copy does not add anything.
+#[test]
+fn a_store_restored_from_a_backup_serves_a_fetch() -> Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.publish("photos", &["*"], &V1)?;
+    let backup_dir = fixture.beside("backup");
+    copy_into_directory(&fixture.store, &backup_dir, &mut |_| {})?.result()?;
+    fs::remove_dir_all(&fixture.store_dir)?;
+
+    let backup = LocalStore::new(&backup_dir);
+    let rebuilt = LocalStore::new(fixture.beside("rebuilt"));
+    let staging = fixture.beside("staging");
+    let out = copy(&backup, &rebuilt, &staging)?;
+    let size = size_of(&backup)?;
+    let expected = format!(
+        "copying 3 objects and 2 listings, {size}, from {} to {} (0 objects and 0 listings \
+         already there)\nadded 3 objects and 2 listings, {size}\n",
+        backup.identity(),
+        rebuilt.identity()
+    );
+    assert_eq!(out, expected);
+    assert_eq!(all_keys(&rebuilt)?, all_keys(&backup)?);
+    assert_eq!(fs::read_dir(&staging)?.count(), 0);
+
+    let again = copy(&backup, &rebuilt, &staging)?;
+    assert!(
+        again.ends_with("already there)\nadded 0 objects and 0 listings, 0 B\n"),
+        "{again}"
+    );
+
+    let cache = ListingCache::new(&fixture.beside("caches-2"), &rebuilt);
+    let workspace = Workspace {
+        store: &rebuilt,
+        cache: &cache,
+        ..fixture.workspace()
+    };
+    fetch(&workspace, &["photos"], None, &mut |_| {})?.result()?;
+    for (path, bytes) in V1 {
+        let file = fixture.tree().root().join("photos").join(path);
+        assert_eq!(fs::read(file)?, bytes);
+    }
+    Ok(())
+}
+
+/// The size of everything in `store`, as a report shows it.
+fn size_of(store: &dyn Store) -> Result<String> {
+    let bytes: u64 = all_keys(store)?.iter().map(|stored| stored.size).sum();
+    Ok(crate::commands::human_bytes(bytes))
+}
+
+/// A copy whose downloads fail keeps what it copied, but no listing, since the objects of a
+/// listing might be among the failures. Run again, it copies the rest.
+#[test]
+fn a_copy_with_failed_transfers_runs_again() -> Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.publish("photos", &["*"], &V1)?;
+    let to = LocalStore::new(fixture.beside("to"));
+    let staging = fixture.beside("staging");
+    let flaky = Flaky {
+        store: fixture.store.clone(),
+    };
+
+    let report = copy_store(&flaky, &to, &staging, &mut |_| {})?;
+    assert!(report.result().is_err());
+    let text = report.to_string();
+    assert!(text.contains("the network went away"), "{text}");
+    assert!(
+        text.contains("failed: 2 listings not copied, because an object failed"),
+        "{text}"
+    );
+    let got = all_keys(&to)?;
+    assert!(!got.is_empty() && got.len() < 3, "{got:?}");
+    assert!(got.iter().all(|stored| stored.key.kind == Kind::Object));
+    assert_eq!(fs::read_dir(&staging)?.count(), 0);
+
+    copy_store(&fixture.store, &to, &staging, &mut |_| {})?.result()?;
+    assert_eq!(all_keys(&to)?, all_keys(&fixture.store)?);
+    Ok(())
+}
+
+/// Bytes that are not what their name says do not reach the destination: an object of the source
+/// that was changed without changing its size fails its check, and is not copied.
+#[test]
+fn damaged_bytes_are_not_copied() -> Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.publish("photos", &["*"], &V1)?;
+    let key = Key {
+        kind: Kind::Object,
+        hash: Sha256Hash::of_bytes(b"hello"),
+    };
+    let damaged = fixture.store_dir.join(key.to_string());
+    fs::remove_file(&damaged)?;
+    fs::write(&damaged, b"jello")?;
+    let to = LocalStore::new(fixture.beside("to"));
+
+    let report = copy_store(&fixture.store, &to, &fixture.beside("staging"), &mut |_| {})?;
+    let text = report.to_string();
+    assert!(
+        text.contains(&format!("failed: {key}: its bytes have the sha256 ")),
+        "{text}"
+    );
+    assert!(to.exists(&[key])?.is_empty());
+    assert_eq!(report.copied.objects, 2);
+    assert_eq!(report.copied.listings, 0);
+
+    // What the destination has at another size than the source is named, and left as it is.
+    let other = Key {
+        kind: Kind::Object,
+        hash: Sha256Hash::of_bytes(b"{}"),
+    };
+    let short = fixture.beside("to").join(other.to_string());
+    fs::remove_file(&short)?;
+    fs::write(&short, b"{")?;
+    let report = copy_store(&fixture.store, &to, &fixture.beside("staging"), &mut |_| {})?;
+    let text = report.to_string();
+    let expected = format!(
+        "failed: {other} in {} is 1 bytes, and 2 bytes in",
+        to.identity()
+    );
+    assert!(text.contains(&expected), "{text}");
+    assert_eq!(fs::read(&short)?, b"{");
+    Ok(())
+}
+
+/// A store is not copied into itself, whichever way the copy goes in.
+#[test]
+fn not_into_the_store_itself() -> Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.publish("photos", &["*"], &V1)?;
+    let same = LocalStore::new(&fixture.store_dir);
+    let staged = copy_store(
+        &fixture.store,
+        &same,
+        &fixture.beside("staging"),
+        &mut |_| {},
+    );
+    let direct = copy_into_directory(&fixture.store, &fixture.store_dir, &mut |_| {});
+    for error in [staged.err(), direct.err()] {
+        let message = error.context("it copied")?.to_string();
+        assert!(message.contains("is the store itself"), "{message}");
+    }
+    Ok(())
+}
+
+/// Only one copy at a time goes straight into a directory, and the lock is let go of when it
+/// ends.
+#[test]
+fn one_copy_into_a_directory_at_a_time() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let dir = fixture.beside("backup");
+    let held = Directory::open(&dir, &fixture.store)?;
+    let error = Directory::open(&dir, &fixture.store)
+        .err()
+        .context("it opened")?;
+    let message = error.to_string();
+    assert!(message.contains("another backup or copy into"), "{message}");
+    drop(held);
+    Directory::open(&dir, &fixture.store)?;
+    Ok(())
+}
+
+/// A batch is bounded by how many things it has and by their size, and always has one thing.
+#[test]
+fn batches_are_bounded_by_count_and_by_bytes() {
+    let stored = |size| Stored {
+        key: Key {
+            kind: Kind::Object,
+            hash: Sha256Hash::of_bytes(b"x"),
+        },
+        size,
+    };
+    let sizes =
+        |wanted: &[Stored]| -> Vec<usize> { batches(wanted).iter().map(|b| b.len()).collect() };
+    assert_eq!(sizes(&[]), Vec::<usize>::new());
+    assert_eq!(sizes(&vec![stored(1); BATCH + 1]), [BATCH, 1]);
+    let half = BATCH_BYTES / 2;
+    let large = [
+        stored(half),
+        stored(half),
+        stored(1),
+        stored(BATCH_BYTES * 3),
+        stored(1),
+    ];
+    assert_eq!(sizes(&large), [2, 1, 1, 1]);
+}

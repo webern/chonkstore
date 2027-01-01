@@ -51,7 +51,8 @@ fetch of the cut points that moved, so a publish never undoes the change of some
 
 Keeping the store safe: `check` confirms the store has everything the lock files name, and
 `backup` copies the store into a directory, such as one a sync service keeps, and records the
-copy in chonkstore/backups.log.
+copy in chonkstore/backups.log. `copy` copies one store into another, which is how a bucket is
+restored from a backup.
 
 The store is the bucket named in chonkstore/store.toml. CHONKSTORE_STORE, when set, names
 another store instead: a directory laid out as the bucket is, or gs://<bucket>/<root> for a
@@ -244,3 +245,36 @@ Examples:
   chonkstore backup /mnt/backup                  Copy the store there, or update the copy
   chonkstore check --deep --store /mnt/backup    Then confirm the copy is whole
   git add chonkstore/backups.log                 Then commit the record of it";
+
+pub(super) const COPY_LONG_ABOUT: &str = "\
+Copy everything in one store into another: every object and every listing the first has ever
+been given, whether or not a lock file names it. It is how a bucket is restored from a backup,
+and how a store is moved to another bucket. It does not read a repository, so it runs anywhere.
+
+<FROM> and <TO> each name a store: a directory laid out as the bucket is, such as a backup, or
+the address of a bucket, gs://<bucket> or gs://<bucket>/<root>. Only what <TO> lacks is copied,
+and nothing in it is overwritten or removed. So a copy can be run again, and one that stopped
+half way is finished by running it again.
+
+Into a bucket, the bytes go through a directory on this machine, a batch at a time: at most 500
+objects and a gibibyte, unless one object alone is larger. So the disk need not hold the store.
+The directory is made in the system temp directory, or in the one --staging names, and removed
+at the end. Into a directory, each object is downloaded straight into it, and nothing else may
+write into the directory meanwhile.
+
+Either way the size and sha256 of each object are checked before it reaches <TO>. Objects are
+copied before listings, and listings only when every object was, so <TO> never has a listing
+whose objects it lacks. A transfer that fails is listed and the command fails; what was copied
+stays.
+
+Reading a gs:// bucket needs `gcloud auth login` once on the machine, and writing to one needs
+an account that may add to it. Afterwards `chonkstore check --deep`, in a repository whose
+store.toml names <TO>, confirms it has what the lock files name.";
+
+pub(super) const COPY_EXAMPLES: &str = "\
+Examples:
+  chonkstore copy /mnt/backup gs://example-bucket           Restore a bucket from a backup
+  chonkstore copy gs://old-bucket gs://new-bucket/chonks    Move a store to another bucket
+  chonkstore copy gs://example-bucket /mnt/copy             Copy a bucket into a directory
+  chonkstore copy --staging /mnt/scratch /mnt/backup gs://example-bucket
+                                                            Stage on a disk that has the room";

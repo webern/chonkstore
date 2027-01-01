@@ -4,44 +4,43 @@
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
-use super::{Backup, unavailable};
+use super::unavailable;
 use crate::error::{Result, Traced};
 use crate::model::{DEFAULT_TEMP_SUFFIX, Day, shared_temp_path};
 use crate::store::flush_all;
 
-impl Backup {
-    /// Copies the files of `lock_dir`, the lock directory of the repository at `repo`, into
-    /// `backups/<YYYYMMDD>-<8 hex of commit>/` in the backup directory, and gives that directory.
-    ///
-    /// The files are written to a temp directory beside it, flushed, and renamed into place, so a
-    /// snapshot is whole or absent. A second backup on the same day at the same commit replaces
-    /// the snapshot of the first with the files as they are now, which can differ: the log has a
-    /// line more, and files not committed may have changed.
-    pub(super) fn snapshot(
-        &self,
-        repo: &Path,
-        lock_dir: &str,
-        day: Day,
-        commit: &str,
-    ) -> Result<PathBuf> {
-        let name = format!(
-            "{}-{}",
-            day.to_string().replace('-', ""),
-            commit.get(..8).unwrap_or(commit)
-        );
-        let backups = self.root.join("backups");
-        let mut source = repo.to_owned();
-        source.extend(lock_dir.split('/'));
-        let snapshot = backups.join(&name);
-        let taken = sweep(&backups)
-            .and_then(|()| copy_dir(&source, &shared_temp_path(&snapshot)))
-            .and_then(|temp| replace(&backups, &temp, &snapshot));
-        taken.map_err(unavailable(format_args!(
-            "copying {lock_dir}/ to {}",
-            snapshot.display()
-        )))?;
-        Ok(snapshot)
-    }
+/// Copies the files of `lock_dir`, the lock directory of the repository at `repo`, into
+/// `backups/<YYYYMMDD>-<8 hex of commit>/` in the backup directory `root`, and gives that
+/// directory.
+///
+/// The files are written to a temp directory beside it, flushed, and renamed into place, so a
+/// snapshot is whole or absent. A second backup on the same day at the same commit replaces the
+/// snapshot of the first with the files as they are now, which can differ: the log has a line
+/// more, and files not committed may have changed.
+pub(super) fn take(
+    root: &Path,
+    repo: &Path,
+    lock_dir: &str,
+    day: Day,
+    commit: &str,
+) -> Result<PathBuf> {
+    let name = format!(
+        "{}-{}",
+        day.to_string().replace('-', ""),
+        commit.get(..8).unwrap_or(commit)
+    );
+    let backups = root.join("backups");
+    let mut source = repo.to_owned();
+    source.extend(lock_dir.split('/'));
+    let snapshot = backups.join(&name);
+    let taken = sweep(&backups)
+        .and_then(|()| copy_dir(&source, &shared_temp_path(&snapshot)))
+        .and_then(|temp| replace(&backups, &temp, &snapshot));
+    taken.map_err(unavailable(format_args!(
+        "copying {lock_dir}/ to {}",
+        snapshot.display()
+    )))?;
+    Ok(snapshot)
 }
 
 /// Creates `backups`, and removes the temp directories a backup that was stopped left in it, which

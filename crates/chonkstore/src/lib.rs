@@ -44,6 +44,9 @@
 //! [`fetch`], [`publish`], [`drop_fetched`], [`check`] and [`backup`]. One that moves many files
 //! tells the caller how far it has got with a [`Progress`].
 //!
+//! [`copy_store`] does not need a worktree: it copies everything one store holds into another,
+//! which is how a bucket is restored from a backup or moved.
+//!
 //! # Features
 //!
 //! - `cli`, on by default: the `chonkstore` command. A program that uses the library alone says
@@ -140,9 +143,9 @@ pub use chonkstore_storage::{BucketAddress, Crc32c, Crc32cHasher, Scheme};
 pub use cache::{ListingCache, Wanted};
 
 pub use commands::{
-    BackupReport, CheckReport, ChonkStatus, Copied, DropReport, FetchReport, LeftAlone, Listed,
-    ListedChonk, Progress, PublishReport, PublishedChonk, StatusReport, WouldUpload, backup, check,
-    copy_store, drop_fetched, fetch, ls, publish, status,
+    BackupReport, CheckReport, ChonkStatus, Copied, CopyReport, DropReport, FetchReport, LeftAlone,
+    Listed, ListedChonk, Progress, PublishReport, PublishedChonk, StatusReport, WouldUpload,
+    backup, check, copy_into_directory, copy_store, drop_fetched, fetch, ls, publish, status,
 };
 pub use error::{Error, ErrorKind, Location, Result};
 pub use model::{

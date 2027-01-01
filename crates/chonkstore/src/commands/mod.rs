@@ -18,6 +18,7 @@
 
 mod backup;
 mod check;
+mod copy;
 mod drop;
 mod fetch;
 mod ls;
@@ -27,8 +28,9 @@ mod status;
 use std::collections::BTreeMap;
 use std::fmt;
 
-pub use backup::{BackupReport, Copied, backup, copy_store};
+pub use backup::{BackupReport, backup};
 pub use check::{CheckReport, check};
+pub use copy::{Copied, CopyReport, copy_into_directory, copy_store};
 pub use drop::{DropReport, drop_fetched};
 pub use fetch::{FetchReport, LeftAlone, fetch};
 pub use ls::{Listed, ListedChonk, ls};
@@ -80,6 +82,23 @@ pub enum Progress {
         /// How many listings the directory has already.
         listings_here: u64,
     },
+    /// A copy has compared the two stores, and is about to copy what the destination lacks.
+    Copying {
+        /// How many data objects it will copy.
+        objects: u64,
+        /// How many listings it will copy.
+        listings: u64,
+        /// The size of both in bytes.
+        bytes: u64,
+        /// The identity of the store they come from.
+        from: String,
+        /// The identity of the store they go to.
+        to: String,
+        /// How many data objects the destination has already.
+        objects_there: u64,
+        /// How many listings the destination has already.
+        listings_there: u64,
+    },
     /// A batch of transfers has finished. It is told only when there is more than one batch.
     Transferred {
         /// How many transfers have been tried so far.
@@ -122,6 +141,21 @@ impl fmt::Display for Progress {
                 counts(*objects, *listings),
                 human_bytes(*bytes),
                 counts(*objects_here, *listings_here)
+            ),
+            Self::Copying {
+                objects,
+                listings,
+                bytes,
+                from,
+                to,
+                objects_there,
+                listings_there,
+            } => write!(
+                f,
+                "copying {}, {}, from {from} to {to} ({} already there)",
+                counts(*objects, *listings),
+                human_bytes(*bytes),
+                counts(*objects_there, *listings_there)
             ),
             Self::Transferred { done, of } => write!(f, "  {done} of {of}"),
         }

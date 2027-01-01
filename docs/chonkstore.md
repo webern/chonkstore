@@ -141,31 +141,30 @@ more than months of storing it.
 
 ### Restoring
 
-There is no restore command, because a restore is a copy between stores.
+A restore is a copy between stores, and `chonkstore copy <from> <to>` makes one. Each of the two is
+a directory laid out as the bucket is, such as a backup, or the address of a bucket. Its `--help`
+has the details.
 
-Into a local store, such as a new backup directory, run a backup whose source is the old one:
-
-```bash
-CHONKSTORE_STORE=<backup directory> chonkstore backup <new directory>
-```
-
-It also appends a line to `backups.log`, which is not a backup of the bucket, so discard that line.
-A program can call `copy_store` of the library, which copies and does not log.
-
-Into the bucket, the owner copies `objects/` and `listings/` of the backup back, without
-overwriting anything and leaving out the temporary files, which chonkstore names
-`*.chonkstore-part`. Then a deep check confirms the result:
+Into the bucket, the owner copies the backup back, and then a deep check confirms the result:
 
 ```bash
-B=<backup directory>
-for p in objects listings; do
-  gcloud storage rsync --recursive --no-clobber --exclude='.*\.chonkstore-part$' \
-    "$B/$p" "gs://<bucket>/$p"
-done
+chonkstore copy <backup directory> gs://<bucket>
 chonkstore check --deep
 ```
 
-Try this into a prefix of the scratch area before it is needed.
+The copy adds what the bucket lacks, and does not overwrite or remove anything. It checks the size
+and sha256 of each object before it uploads it, so a damaged file of the backup is named and not
+copied. It can be run again, and one that stopped half way goes on from where it stopped.
+
+The bytes pass through a directory on the machine, a gibibyte or so at a time, so the disk does
+not have to hold the store. `--staging <directory>` puts it on a disk that has the room.
+
+The same command moves a store to another bucket, `chonkstore copy gs://<old> gs://<new>`, and
+copies a backup into a new directory, `chonkstore copy <backup directory> <new directory>`. Neither
+writes to `backups.log`. A program calls `copy_store` of the library.
+
+Try a restore into a prefix of the scratch area before it is needed:
+`chonkstore copy <backup directory> gs://<bucket>/tmp/<run>`.
 
 ## Cleaning up
 
