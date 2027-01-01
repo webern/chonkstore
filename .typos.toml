@@ -3,6 +3,9 @@
 # `extend-words`, with a comment saying what it is.
 
 [files]
-extend-exclude = []
+extend-exclude = [
+    # A certificate in base64, which a test of the transport `Https` presents.
+    "crates/chonkstore-storage/src/transport/self_signed.crt",
+]
 
 [default.extend-words]

@@ -8,7 +8,17 @@ yanked = "deny"
 
 # The licenses a dependency may carry.
 [licenses]
-allow = ["Apache-2.0", "MIT", "Unicode-3.0"]
+allow = [
+    "Apache-2.0",
+    # subtle, which rustls compares secrets with.
+    "BSD-3-Clause",
+    # webpki-roots: the root certificates that Mozilla publishes, which are data and not code.
+    "CDLA-Permissive-2.0",
+    # ring, and the certificate checking of rustls.
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+]
 
 # Two versions of one crate is worth knowing about and is not an error.
 [bans]

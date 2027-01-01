@@ -1,10 +1,18 @@
 //! The transport: what sends HTTP requests and says how each was answered.
 
 mod curl;
+#[cfg(feature = "https")]
+mod form;
+#[cfg(feature = "https")]
+pub(crate) mod https;
 
 use std::path::PathBuf;
 
 pub use self::curl::Curl;
+#[cfg(feature = "https")]
+pub(crate) use self::form::Form;
+#[cfg(feature = "https")]
+pub use self::https::Https;
 use crate::error::Result;
 
 /// One HTTP request to send.
