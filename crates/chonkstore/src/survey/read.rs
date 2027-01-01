@@ -87,7 +87,7 @@ impl Read {
                 Ok(Wanted {
                     hash: line.listing,
                     what: format!("{chonk}/{cut_point}"),
-                    lock: start.locations.lock_path(chonk),
+                    lock: start.lock_shown.clone(),
                 })
             })
             .collect::<Result<Vec<_>>>()?;

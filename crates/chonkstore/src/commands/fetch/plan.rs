@@ -8,34 +8,28 @@ use crate::error::{Result, error};
 use crate::model::{
     ChonkName, ChonkPath, CutPoint, ListedFile, Listing, LockFile, Part, Query, Sha256Hash,
 };
-use crate::repo::LockFiles;
+use crate::records::{Records, Revision, lines_of, lines_shown_at};
 use crate::survey::Workspace;
 use crate::tree::{ChonkTree, Fetched, LocalIndex, OnDisk};
 
-/// Where a fetch reads its lock files.
+/// Where a fetch reads its lock lines.
 pub(super) struct Source<'a> {
-    /// The lock files of the working tree.
-    pub(super) working: LockFiles,
-    /// The lock files of the commit the files come from, when that is not the working tree.
-    pub(super) at_rev: Option<LockFiles>,
-    /// How the caller named that commit.
-    pub(super) rev: Option<&'a str>,
+    /// The records of the chonks.
+    pub(super) records: &'a dyn Records,
+    /// The revision the files come from, when that is not the lock lines as they are now.
+    pub(super) at: Option<Revision>,
 }
 
 impl Source<'_> {
-    /// The two lock files of `chonk` that a fetch reads: the one the files come from, and the one
-    /// in the working tree, which is empty when the working tree does not have one.
+    /// The lock lines of `chonk` that a fetch reads, twice: those the files come from, and those
+    /// the chonk has now, which are none when it does not have lock lines now.
     fn lock_files(&self, chonk: &ChonkName) -> Result<(LockFile, LockFile)> {
-        let Some(at_rev) = &self.at_rev else {
-            let lock = self.working.read_chonk(chonk)?;
+        let Some(at) = &self.at else {
+            let lock = lines_of(self.records, chonk, None)?;
             return Ok((lock.clone(), lock));
         };
-        let content = at_rev.read_chonk(chonk)?;
-        let current = if self.working.chonks()?.contains(chonk) {
-            self.working.read(chonk)?
-        } else {
-            LockFile::default()
-        };
+        let content = lines_of(self.records, chonk, Some(at))?;
+        let current = self.records.lines(chonk, None)?.unwrap_or_default();
         Ok((content, current))
     }
 }
@@ -54,8 +48,11 @@ pub(super) struct Target {
 pub(super) struct Asked {
     chonk: ChonkName,
     tree: ChonkTree,
-    /// The lock file of the chonk, relative to the top of the repository.
+    /// The lock lines of the chonk as they are now, as the records name them.
     lock_path: String,
+    /// The lock lines the files come from, as the records name them: `lock_path`, or for a fetch
+    /// from a revision, that with the revision after it.
+    content_path: String,
     index: LocalIndex,
     targets: BTreeMap<CutPoint, Target>,
     /// Which files of each cut point were asked for.
@@ -65,7 +62,8 @@ pub(super) struct Asked {
     /// Every cut point of the lock file of the working tree. They decide which cut point a
     /// fetched file belongs to.
     cut_points: Vec<CutPoint>,
-    /// The commit the files come from, if it is not the lock file of the working tree.
+    /// The revision the files come from, as the caller named it, if they do not come from the
+    /// lock lines as they are now.
     rev: Option<String>,
 }
 
@@ -120,7 +118,7 @@ impl Asked {
         // lock file too, as one with no files. Not from another commit, which says nothing about
         // what the lock file of the working tree has.
         let gone = index.bases.keys().filter(|cut_point| {
-            source.rev.is_none()
+            source.at.is_none()
                 && !current.lines.contains_key(*cut_point)
                 && queries.iter().any(|query| query.covers(cut_point))
         });
@@ -132,7 +130,8 @@ impl Asked {
             targets.insert(cut_point.clone(), target);
         }
         Ok(Self {
-            lock_path: workspace.locations.lock_path(&chonk),
+            lock_path: source.records.lines_shown(&chonk),
+            content_path: lines_shown_at(source.records, &chonk, source.at.as_ref()),
             chonk,
             tree,
             index,
@@ -140,7 +139,7 @@ impl Asked {
             wanted,
             queries: asked,
             cut_points: current.lines.keys().cloned().collect(),
-            rev: source.rev.map(str::to_owned),
+            rev: source.at.as_ref().map(|at| at.name.clone()),
         })
     }
 
@@ -148,10 +147,7 @@ impl Asked {
     /// fetched from, which tells a file nobody edited from one somebody did.
     pub(super) fn listings_wanted(&self) -> Vec<Wanted> {
         let chonk = &self.chonk;
-        let lock = match &self.rev {
-            None => self.lock_path.clone(),
-            Some(rev) => format!("{} at commit {rev}", self.lock_path),
-        };
+        let lock = &self.content_path;
         let mut wanted: Vec<Wanted> = self
             .targets
             .iter()

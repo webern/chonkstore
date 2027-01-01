@@ -15,6 +15,7 @@ use crate::model::{
     ChonkName, ChonkPath, CutPattern, Cuts, FileEntry, Key, Kind, Locations, LockFile, Prefix,
     Sha256Hash,
 };
+use crate::records::GitRecords;
 use crate::repo::git;
 use crate::store::{
     Checked, Download, LocalStore, Store, Stored, TransferError, Upload, UploadChecker, Uploaded,
@@ -31,6 +32,8 @@ pub(crate) struct Fixture {
     /// The top of the repository.
     pub(crate) repo: PathBuf,
     pub(crate) locations: Locations,
+    /// The records of the chonks, in the lock directory of the repository.
+    pub(crate) records: GitRecords,
     /// The directory of `store`.
     pub(crate) store_dir: PathBuf,
     pub(crate) store: LocalStore,
@@ -50,6 +53,7 @@ impl Fixture {
             store_dir,
             cache: ListingCache::new(&dir.path().join("caches"), &store),
             store,
+            records: GitRecords::new(&repo, &locations),
             locations,
             repo,
             dir,
@@ -61,9 +65,19 @@ impl Fixture {
         Workspace {
             repo: &self.repo,
             locations: &self.locations,
+            records: &self.records,
             store: &self.store,
             cache: &self.cache,
         }
+    }
+
+    /// Moves the lock directory and the chonk tree of the repository to where `locations` puts
+    /// them, and creates the lock directory.
+    pub(crate) fn relocate(&mut self, locations: Locations) -> Result<()> {
+        fs::create_dir_all(self.repo.join(locations.lock_dir()))?;
+        self.records = GitRecords::new(&self.repo, &locations);
+        self.locations = locations;
+        Ok(())
     }
 
     /// The chonk tree of the repository.

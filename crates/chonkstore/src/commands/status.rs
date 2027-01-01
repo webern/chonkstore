@@ -1,13 +1,10 @@
 //! What differs between the chonk tree and the lock files, and what a publish would upload.
 
-use std::collections::BTreeSet;
 use std::fmt;
-use std::fs;
-use std::io;
 
 use super::{count, human_bytes};
-use crate::error::{Result, error};
-use crate::model::{ChonkName, ChonkPath, CutPoint, Key, Kind, Locations, LockFile};
+use crate::error::Result;
+use crate::model::{ChonkName, ChonkPath, CutPoint, Key, Kind, LockFile};
 use crate::store::Store;
 use crate::survey::{Survey, Workspace, queries};
 
@@ -18,9 +15,6 @@ const WARN_FILES: u64 = 10_000;
 /// How many new or gone cut points the text of a status names, before it only counts them.
 const MAX_NAMED: usize = 20;
 
-/// Lock files larger than this in total are no longer small in git.
-const WARN_LOCK_BYTES: u64 = 2_000_000;
-
 /// What [`status`] found: what publishing each chonk would do. Its `Display` names each file
 /// added, changed and deleted, and says how much a publish would upload.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,7 +22,8 @@ pub struct StatusReport {
     /// Each chonk that was looked at, sorted by name.
     pub chonks: Vec<ChonkStatus>,
     /// Warnings about a chonkstore that is growing past what it is comfortable with: a cut point
-    /// with too many files, or lock files too large for git, as they would be after a publish.
+    /// with too many files, or lock lines that are too much for where the records are kept, as
+    /// they would be after a publish.
     pub warnings: Vec<String>,
 }
 
@@ -84,7 +79,7 @@ pub struct WouldUpload {
 /// Fails as [`queries`] and [`Survey::new`] do, which includes a lock file that has moved since a
 /// cut point was fetched. Fails as [`Store::exists`] does when the store cannot be asked.
 pub fn status(workspace: &Workspace<'_>, path: Option<&str>, rehash: bool) -> Result<StatusReport> {
-    let surveys = queries(workspace.repo, workspace.locations, path)?
+    let surveys = queries(workspace, path)?
         .iter()
         .map(|query| Survey::new(workspace, query, rehash))
         .collect::<Result<Vec<_>>>()?;
@@ -172,48 +167,22 @@ impl WouldUpload {
     }
 }
 
-/// The warnings of a status, as they would be after publishing `surveys`. Lock files of chonks
-/// that were not surveyed count at the size they have on disk.
+/// The warnings of a status, as they would be after publishing `surveys`: one for each cut point
+/// with too many files, and the one the records of `workspace` have about their size, if any.
 fn warnings(workspace: &Workspace<'_>, surveys: &[Survey]) -> Result<Vec<String>> {
-    let locations = workspace.locations;
-    let surveyed: BTreeSet<&str> = surveys.iter().map(|survey| survey.chonk.as_str()).collect();
-    let mut lock_bytes: u64 = surveys
-        .iter()
-        .map(|survey| survey.lock.to_bytes().len() as u64)
-        .sum();
-    let lock_dir = locations.lock_dir();
-    let unread = |e: io::Error| error!(Unavailable, source = e, "reading {lock_dir}");
-    let mut dir = workspace.repo.to_owned();
-    dir.extend(lock_dir.split('/'));
-    let entries = match fs::read_dir(&dir) {
-        Ok(entries) => entries.collect::<io::Result<Vec<_>>>().map_err(unread)?,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
-        Err(error) => return Err(unread(error)),
-    };
-    for entry in entries {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let other = name
-            .strip_suffix(".lock")
-            .is_some_and(|stem| !surveyed.contains(stem));
-        if other {
-            lock_bytes += entry.metadata().map_err(unread)?.len();
-        }
-    }
     let locks: Vec<(&ChonkName, &LockFile)> = surveys
         .iter()
         .map(|survey| (&survey.chonk, &survey.lock))
         .collect();
-    Ok(scale_warnings(&locks, lock_bytes, locations))
+    let mut warnings = many_files(&locks);
+    warnings.extend(workspace.records.size_warning(&locks)?);
+    Ok(warnings)
 }
 
-/// The warnings for `locks`, the lock files of some chonks, when all the lock files in the lock
-/// directory of `locations` come to `lock_bytes`.
-fn scale_warnings(
-    locks: &[(&ChonkName, &LockFile)],
-    lock_bytes: u64,
-    locations: &Locations,
-) -> Vec<String> {
-    let mut warnings: Vec<String> = locks
+/// A warning for each cut point of `locks`, the lock lines of some chonks, that has too many
+/// files.
+fn many_files(locks: &[(&ChonkName, &LockFile)]) -> Vec<String> {
+    locks
         .iter()
         .flat_map(|(chonk, lock)| {
             lock.lines
@@ -228,16 +197,7 @@ fn scale_warnings(
                     )
                 })
         })
-        .collect();
-    if lock_bytes > WARN_LOCK_BYTES {
-        warnings.push(format!(
-            "the lock files in {} come to {}, more than git should carry; use fewer, larger cut \
-             points",
-            locations.lock_dir(),
-            human_bytes(lock_bytes)
-        ));
-    }
-    warnings
+        .collect()
 }
 
 impl fmt::Display for StatusReport {
@@ -320,13 +280,12 @@ fn write_cut_points(
 mod test {
     use anyhow::Result;
 
-    use super::scale_warnings;
-    use crate::model::{ChonkName, CutPoint, Locations, LockFile, LockLine, Sha256Hash};
+    use super::many_files;
+    use crate::model::{ChonkName, CutPoint, LockFile, LockLine, Sha256Hash};
 
     #[test]
     fn warns_at_scale() -> Result<()> {
         let chonk = ChonkName::new("photos")?;
-        let locations = Locations::default();
         let mut lock = LockFile::default();
         let line = |files| -> Result<LockLine> {
             Ok(LockLine {
@@ -337,14 +296,13 @@ mod test {
             })
         };
         lock.lines.insert(CutPoint::parse("small")?, line(10_000)?);
-        let warnings = scale_warnings(&[(&chonk, &lock)], 2_000_000, &locations);
+        let warnings = many_files(&[(&chonk, &lock)]);
         assert!(warnings.is_empty(), "{warnings:?}");
 
         lock.lines.insert(CutPoint::parse("big")?, line(10_001)?);
-        let warnings = scale_warnings(&[(&chonk, &lock)], 2_000_001, &locations);
-        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        let warnings = many_files(&[(&chonk, &lock)]);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(warnings[0].starts_with("photos/big has 10001 files"));
-        assert!(warnings[1].contains("the lock files in chonkstore come to"));
         Ok(())
     }
 }

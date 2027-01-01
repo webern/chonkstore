@@ -2,9 +2,6 @@
 //! where its cut points fall.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::io;
-use std::path::Path;
 
 use toml::{Table, Value};
 use unicode_normalization::UnicodeNormalization;
@@ -12,11 +9,11 @@ use unicode_normalization::UnicodeNormalization;
 use super::cut::{CutPattern, CutPoint, Cuts};
 use super::files::FileSet;
 use super::listing::{ListedFile, Listing};
-use super::locations::Locations;
-use super::path::{ChonkName, ChonkPath};
+use super::path::ChonkPath;
 use crate::error::{InContext, Result, error};
 
-/// A chonk's description, `<chonk>.toml` in the lock directory, written by a person or an agent.
+/// A chonk's description, written by a person or an agent. In git it is the file `<chonk>.toml` in
+/// the lock directory.
 ///
 /// ```toml
 /// about = "Scanned field notebooks: originals, page images and metadata."
@@ -45,43 +42,6 @@ pub struct Description {
 }
 
 impl Description {
-    /// The description of `chonk` in the working tree of the repository at `repo`, or `None` when
-    /// it does not have one.
-    ///
-    /// # Errors
-    ///
-    /// Fails with [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) if the file is not a
-    /// description, and with [`ErrorKind::Unavailable`](crate::ErrorKind::Unavailable) if it is
-    /// there and cannot be read.
-    pub fn load(repo: &Path, locations: &Locations, chonk: &ChonkName) -> Result<Option<Self>> {
-        let shown = locations.description_path(chonk);
-        match fs::read_to_string(repo.join(&shown)) {
-            Ok(text) => Ok(Some(
-                Self::parse(&text).in_context(|| format!("reading {shown}"))?,
-            )),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error!(Unavailable, source = error, "reading {shown}")),
-        }
-    }
-
-    /// The description of `chonk`, for a caller that cannot go on without one. Publishing needs
-    /// it to know where the chonk's cut points fall and which names it never publishes.
-    ///
-    /// # Errors
-    ///
-    /// Fails with [`ErrorKind::NotFound`](crate::ErrorKind::NotFound) if the chonk does not have a
-    /// description, and otherwise as [`Description::load`] does.
-    pub fn require(repo: &Path, locations: &Locations, chonk: &ChonkName) -> Result<Self> {
-        Self::load(repo, locations, chonk)?.ok_or_else(|| {
-            error!(
-                NotFound,
-                "the chonk {chonk} has no description. Write {} to say what it is, where it came \
-                 from and where it is cut, with `about`, `source` and `cut`, before publishing it",
-                locations.description_path(chonk)
-            )
-        })
-    }
-
     /// Reads a description from the text of its file.
     ///
     /// # Errors
@@ -210,14 +170,10 @@ fn ignored_name(name: &str) -> Result<String> {
 
 #[cfg(test)]
 mod test {
-    use std::fs;
-
     use anyhow::Result;
 
     use super::Description;
-    use crate::ErrorKind;
-    use crate::model::locations::Locations;
-    use crate::model::path::{ChonkName, ChonkPath};
+    use crate::model::path::ChonkPath;
 
     const EXAMPLE: &str = r#"
 about = "Scanned field notebooks: originals, page images and metadata."
@@ -322,33 +278,5 @@ ignore = [".DS_Store"]
         for (why, text) in bad {
             assert!(Description::parse(text).is_err(), "accepted: {why}");
         }
-    }
-
-    /// The description is found in the lock directory the caller names, and an error says which
-    /// file it is about.
-    #[test]
-    fn loads_from_the_lock_directory_of_the_locations() -> Result<()> {
-        let repo = tempfile::tempdir()?;
-        let locations = Locations::new("tools/locks", ".data")?;
-        let chonk = ChonkName::new("photos")?;
-        assert_eq!(Description::load(repo.path(), &locations, &chonk)?, None);
-        let missing = Description::require(repo.path(), &locations, &chonk).err();
-        assert_eq!(missing.map(|error| error.kind()), Some(ErrorKind::NotFound));
-
-        let dir = repo.path().join("tools/locks");
-        fs::create_dir_all(&dir)?;
-        fs::write(dir.join("photos.toml"), EXAMPLE)?;
-        let loaded = Description::require(repo.path(), &locations, &chonk)?;
-        assert_eq!(loaded, Description::parse(EXAMPLE)?);
-
-        fs::write(dir.join("photos.toml"), "about = 1\n")?;
-        let message = Description::load(repo.path(), &locations, &chonk)
-            .err()
-            .map(|error| error.to_string());
-        assert_eq!(
-            message.as_deref(),
-            Some("invalid input: reading tools/locks/photos.toml: `about` is not a string")
-        );
-        Ok(())
     }
 }

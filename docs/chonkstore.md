@@ -20,6 +20,10 @@ A store has three parts:
 - The `chonkstore` command, which moves data between the bucket and the chonk tree, `.chonks/` at
   the top of each worktree.
 
+The descriptions and the lock files are the records of the chonks. The `chonkstore` command keeps
+them in git. A program built on the library can keep them somewhere else by implementing its
+`Records` trait, and the lock directory then holds only `store.toml` and `backups.log`.
+
 The start of the address says which storage service the bucket is in. The `chonkstore` command
 opens `gs://`, which is Google Cloud Storage, and this document is about such a bucket. A program
 built on the library can
@@ -152,8 +156,9 @@ the copy.
 
 The backup directory is a store itself, laid out as the bucket is. It holds every object ever
 published, and not only what the main branch names. A second backup copies only what the bucket
-gained since. Each backup also copies the lock directory into `backups/` in the directory, and
-appends a line to `chonkstore/backups.log`, whose header comment names its fields. Commit the log,
+gained since. Each backup also copies the lock directory into `backups/` in the directory, under
+the day and the commit the repository is at, and appends a line to `chonkstore/backups.log`, whose
+header comment names its fields. Commit the log,
 so that anyone looking for lost data can see whose machine holds which copy.
 
 A storage service charges for each byte downloaded, so the first backup of a large store can cost

@@ -38,7 +38,7 @@ pub use publish::{PublishReport, PublishedChonk, publish};
 pub use status::{ChonkStatus, StatusReport, WouldUpload, status};
 
 use crate::error::{Result, error};
-use crate::model::{ChonkName, Locations, Query};
+use crate::model::{ChonkName, Locations, Query, human_bytes};
 
 /// How many transfers a command hands to the store at a time. After each batch the command
 /// records what it finished and reports its progress.
@@ -198,26 +198,6 @@ fn counts(objects: u64, listings: u64) -> String {
         count(objects, "object"),
         count(listings, "listing")
     )
-}
-
-/// A size for people: bytes below a KiB, then one decimal place in the largest binary unit.
-fn human_bytes(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["KiB", "MiB", "GiB", "TiB", "PiB"];
-    if bytes < 1024 {
-        return format!("{bytes} B");
-    }
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "the size is shown to one decimal place of its unit, and an f64 holds 53 bits, so \
-                  what the cast rounds away is far too small to show"
-    )]
-    let mut value = bytes as f64 / 1024.0;
-    let mut unit = 0;
-    while value >= 1024.0 && unit + 1 < UNITS.len() {
-        value /= 1024.0;
-        unit += 1;
-    }
-    format!("{value:.1} {}", UNITS.get(unit).unwrap_or(&"PiB"))
 }
 
 #[cfg(test)]

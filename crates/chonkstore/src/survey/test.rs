@@ -213,7 +213,7 @@ fn queries_name_one_chonk_or_every_chonk() -> Result<()> {
             within: Within::Chonk,
         })
     };
-    let queries = |path| queries(&fixture.repo, &fixture.locations, path);
+    let queries = |path| queries(&fixture.workspace(), path);
     let before = queries(None)?;
     assert!(before.is_empty(), "{before:?}");
 

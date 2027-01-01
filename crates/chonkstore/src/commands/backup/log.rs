@@ -10,11 +10,12 @@ use super::Copied;
 use crate::error::{Result, error};
 use crate::model::Day;
 use crate::model::Names;
+use crate::records::BACKUPS_LOG;
 use crate::repo::git;
 use crate::tree::write_atomically;
 
 /// The name of the log, in the lock directory.
-pub(super) const FILE: &str = "backups.log";
+pub(super) const FILE: &str = BACKUPS_LOG;
 
 /// The version of the format of the log, which its header names.
 pub(super) const VERSION: u32 = 1;
@@ -43,7 +44,8 @@ pub(super) const HEADER: &str = "# chonkstore backups 1: date, commit, objects a
 /// is only ever appended to.
 pub(super) struct Record {
     pub(super) day: Day,
-    /// The full hash of the commit the repository was at.
+    /// What named the state the records of the chonks were in: for records in git, the full hash
+    /// of the commit the repository was at.
     pub(super) commit: String,
     pub(super) copied: Copied,
     /// The host name of the machine that took the backup.

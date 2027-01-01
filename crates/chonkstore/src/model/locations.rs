@@ -1,22 +1,24 @@
-//! Where a repository keeps the two things chonkstore reads and writes in it: the lock files and
-//! descriptions, which are in git, and the chonk tree, which is not.
+//! Where a repository keeps the two things chonkstore reads and writes in it: the lock directory,
+//! which is in git, and the chonk tree, which is not.
 
 use super::names::Names;
 use super::path::{ChonkName, ChonkPath};
 use crate::error::{InContext, Result, error};
 
-/// The directory of the lock files and descriptions, when the caller does not name another.
+/// The lock directory, when the caller does not name another.
 pub const DEFAULT_LOCK_DIR: &str = "chonkstore";
 
 /// The directory of the chonk tree, when the caller does not name another.
 pub const DEFAULT_TREE_DIR: &str = ".chonks";
 
-/// Where a repository keeps its lock files and its chonk tree, each as a path relative to the top
-/// of the repository.
+/// Where a repository keeps its lock directory and its chonk tree, each as a path relative to the
+/// top of the repository.
 ///
-/// The lock directory is in git. It holds two files per chonk: the description, `<chonk>.toml`,
-/// and the lock file, `<chonk>.lock`. The chonk tree is ignored by git. It holds the fetched files
-/// of each chonk under `<chonk>/`, and what chonkstore records about them.
+/// The lock directory is in git. It holds the settings file, which names the store, and the log
+/// of backups. When the records of the chonks are kept in git, which is what
+/// [`GitRecords`](crate::GitRecords) does, it also holds two files per chonk: the description,
+/// `<chonk>.toml`, and the lock file, `<chonk>.lock`. The chonk tree is ignored by git. It holds
+/// the fetched files of each chonk under `<chonk>/`, and what chonkstore records about them.
 ///
 /// Both paths are separated by `/`, and neither is inside the other. Messages show a file by
 /// these paths, so they read the same on every machine.
@@ -83,7 +85,7 @@ impl Locations {
         &self.names
     }
 
-    /// The directory of the lock files and descriptions.
+    /// The lock directory.
     #[must_use]
     pub fn lock_dir(&self) -> &str {
         &self.lock_dir
@@ -95,13 +97,15 @@ impl Locations {
         &self.tree_dir
     }
 
-    /// The lock file of `chonk`, as `chonkstore/photos.lock`.
+    /// The lock file that `chonk` has when the records are kept in git, as
+    /// `chonkstore/photos.lock`.
     #[must_use]
     pub fn lock_path(&self, chonk: &ChonkName) -> String {
         format!("{}/{chonk}.lock", self.lock_dir)
     }
 
-    /// The description of `chonk`, as `chonkstore/photos.toml`.
+    /// The description file that `chonk` has when the records are kept in git, as
+    /// `chonkstore/photos.toml`.
     #[must_use]
     pub fn description_path(&self, chonk: &ChonkName) -> String {
         format!("{}/{chonk}.toml", self.lock_dir)

@@ -15,6 +15,7 @@ use crate::commands::{fetch, status};
 use crate::error::error;
 use crate::model::DEFAULT_TEMP_SUFFIX as TEMP_SUFFIX;
 use crate::model::{ChonkName, CutPoint, Key, Kind, Prefix, Sha256Hash};
+use crate::records::GitRecords;
 use crate::store::{Checked, Download, LocalStore, Store, Stored, TransferError, Upload, Uploaded};
 use crate::survey::Workspace;
 use crate::tests::fixture::{BYTE_SUM, Fixture, Verifying, chain, commit_all, run_git};
@@ -89,6 +90,7 @@ fn fetch_elsewhere(fixture: &Fixture) -> Result<std::path::PathBuf> {
     fs::copy(fixture.repo.join(&lock), other.join(&lock))?;
     let workspace = Workspace {
         repo: &other,
+        records: &GitRecords::new(&other, &fixture.locations),
         ..fixture.workspace()
     };
     fetch_in(&workspace, &["photos"], None)?;
@@ -727,6 +729,7 @@ fn two_publishes_at_once_do_no_harm() -> Result<()> {
         let workspace = Workspace {
             repo,
             locations: &fixture.locations,
+            records: &GitRecords::new(repo, &fixture.locations),
             store: &store,
             cache: &cache,
         };

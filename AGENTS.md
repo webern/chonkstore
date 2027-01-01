@@ -40,7 +40,9 @@ chonkstore/
 - `tree/`: the chonk tree of a worktree, and the local index of each chonk.
 - `store/`: the `Store` trait, the store in a bucket and the store in a directory, and `store.toml`.
 - `cache/`: the cache of the listings read from a store.
-- `repo/`: the lock files of the working tree or of a commit, read through git.
+- `repo/`: the top of the git repository, and running git in it.
+- `records/`: the `Records` trait, which is where the descriptions and the lock lines of the chonks
+  are kept, and `GitRecords`, which keeps them as files in git.
 - `survey/`: what publishing a chonk would do.
 - `commands/`: `ls`, `status`, `fetch`, `publish`, `drop`, `check` and `backup` as functions that
   return a report. They do not print.

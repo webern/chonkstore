@@ -4,9 +4,9 @@ use std::path::Path;
 use std::{env, fs, process};
 
 use chonkstore::{
-    ErrorKind, ListingCache, LocalStore, Locations, Progress, Result, Store, StoreAddress,
-    Workspace, backup, check, copy_into_directory, copy_store, drop_fetched, fetch, ls, open,
-    open_address, publish, repo_root, status,
+    ErrorKind, GitRecords, ListingCache, LocalStore, Locations, Progress, Result, Store,
+    StoreAddress, Workspace, backup, check, copy_into_directory, copy_store, drop_fetched, fetch,
+    ls, open, open_address, publish, repo_root, status,
 };
 
 use super::{Args, Command};
@@ -24,6 +24,7 @@ pub(crate) fn run(args: &Args) -> Result<()> {
     }
     let locations = Locations::new(&args.lock_dir, &args.tree_dir)?;
     let repo = repo_root()?;
+    let records = GitRecords::new(&repo, &locations);
     let open_store = || -> Result<(Box<dyn Store>, ListingCache)> {
         let store = open(&repo, &locations)?;
         let cache = ListingCache::from_env(store.as_ref())?;
@@ -34,7 +35,7 @@ pub(crate) fn run(args: &Args) -> Result<()> {
             // Listing the lock files does not need a store, so it is opened only when a listing
             // is to be read.
             let listed = ls(
-                &repo,
+                &records,
                 &locations,
                 path.as_deref(),
                 rev.as_deref(),
@@ -52,6 +53,7 @@ pub(crate) fn run(args: &Args) -> Result<()> {
     let workspace = Workspace {
         repo: &repo,
         locations: &locations,
+        records: &records,
         store: store.as_ref(),
         cache: &cache,
     };
