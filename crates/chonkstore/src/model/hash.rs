@@ -41,6 +41,12 @@ impl Sha256Hash {
         Self(Sha256::digest(bytes).into())
     }
 
+    /// The 32 bytes of the hash, for a store that is sent the sha256 of an upload.
+    #[must_use]
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+
     /// The first byte, which names the directory an object is kept in. It is the `58` in
     /// `objects/sha256/58/5891b5b5...`.
     #[must_use]
@@ -102,19 +108,25 @@ fn hex_value(digit: u8) -> Option<u8> {
 /// A second checksum that is computed while a file is read for its sha256, so that the file is
 /// read once.
 ///
-/// A store may need a checksum of its own for an upload. A bucket, for example, cannot compute a
-/// sha256, but it can refuse bytes whose CRC-32C is not the one sent with them, and so refuse a
-/// file that changed after it was hashed. Such a store implements this trait for its checksum and
-/// names it in [`hash_files`] or [`hash_reader`]. A caller that needs only the sha256 names `()`.
-pub trait Checksum: Default {
+/// A store may need a checksum of its own for an upload. A bucket, for example, may not compute
+/// a sha256, but refuse bytes whose CRC-32C is not the one sent with them, and so refuse a file
+/// that changed after it was hashed. Which checksum that is depends on the store, so
+/// [`UploadChecker`](crate::UploadChecker) is the `Checksum` that computes whichever one a store
+/// asks for.
+///
+/// A checksum that starts the same way every time is `Default`, and is named in [`hash_files`]
+/// or [`hash_reader`]. A caller that needs only the sha256 names `()`. One that has to be told
+/// something to start is given to [`hash_files_with`] or [`hash_reader_with`].
+pub trait Checksum {
     /// The finished checksum. It is `Send` because [`hash_files`] computes it on another thread.
     type Sum: Send;
 
     /// Takes the next bytes of the file.
     fn update(&mut self, bytes: &[u8]);
 
-    /// The checksum of every byte taken so far.
-    fn finish(self) -> Self::Sum;
+    /// The checksum of every byte taken so far. `sha256` is the sha256 of the same bytes, which
+    /// the same read computed, for a checksum that is the sha256 or is made from it.
+    fn finish(self, sha256: &Sha256Hash) -> Self::Sum;
 }
 
 /// No second checksum.
@@ -123,7 +135,7 @@ impl Checksum for () {
 
     fn update(&mut self, _bytes: &[u8]) {}
 
-    fn finish(self) -> Self::Sum {}
+    fn finish(self, _sha256: &Sha256Hash) -> Self::Sum {}
 }
 
 /// A file's bytes as hashed from disk: their sha256, how many there are, and the second checksum
@@ -167,17 +179,32 @@ impl FileEntry {
 /// assert_eq!(entry.size, 6);
 /// # Ok::<(), std::io::Error>(())
 /// ```
-pub fn hash_reader<C: Checksum>(mut reader: impl Read) -> io::Result<FileEntry<C::Sum>> {
-    let mut buffer = vec![0u8; READ_BUFFER_BYTES];
-    hash_reader_with::<C>(&mut reader, &mut buffer)
+pub fn hash_reader<C: Checksum + Default>(reader: impl Read) -> io::Result<FileEntry<C::Sum>> {
+    hash_reader_with(reader, C::default())
 }
 
-fn hash_reader_with<C: Checksum>(
+/// Hashes everything `reader` gives until it ends, as [`hash_reader`] does, computing the
+/// checksum with `checksum`, which is new and has not taken any bytes.
+///
+/// # Errors
+///
+/// Fails as [`hash_reader`] does.
+pub fn hash_reader_with<C: Checksum>(
+    mut reader: impl Read,
+    checksum: C,
+) -> io::Result<FileEntry<C::Sum>> {
+    let mut buffer = vec![0u8; READ_BUFFER_BYTES];
+    hash_into(&mut reader, &mut buffer, checksum)
+}
+
+/// Hashes everything `reader` gives until it ends, reading into `buffer`, and computes the
+/// sha256 and the checksum of `checksum` in one pass.
+fn hash_into<C: Checksum>(
     reader: &mut impl Read,
     buffer: &mut [u8],
+    mut checksum: C,
 ) -> io::Result<FileEntry<C::Sum>> {
     let mut hasher = Sha256::new();
-    let mut checksum = C::default();
     let mut size = 0u64;
     loop {
         let read = match reader.read(buffer) {
@@ -191,10 +218,11 @@ fn hash_reader_with<C: Checksum>(
         checksum.update(chunk);
         size += chunk.len() as u64;
     }
+    let hash = Sha256Hash(hasher.finalize().into());
     Ok(FileEntry {
-        hash: Sha256Hash(hasher.finalize().into()),
+        hash,
         size,
-        checksum: checksum.finish(),
+        checksum: checksum.finish(&hash),
     })
 }
 
@@ -210,7 +238,18 @@ type Outcome<S> = (usize, io::Result<FileEntry<S>>);
 ///
 /// The outcomes carry no path, so that the caller can name each file the way its error messages do.
 #[must_use]
-pub fn hash_files<C: Checksum>(paths: &[PathBuf]) -> Vec<io::Result<FileEntry<C::Sum>>> {
+pub fn hash_files<C: Checksum + Default>(paths: &[PathBuf]) -> Vec<io::Result<FileEntry<C::Sum>>> {
+    hash_files_with(paths, C::default)
+}
+
+/// Hashes each file in `paths`, as [`hash_files`] does, computing the checksum of each with what
+/// `start` gives, which is called once for each file.
+#[must_use]
+pub fn hash_files_with<C: Checksum>(
+    paths: &[PathBuf],
+    start: impl Fn() -> C + Sync,
+) -> Vec<io::Result<FileEntry<C::Sum>>> {
+    let start = &start;
     let threads = thread::available_parallelism()
         .map_or(1, NonZero::get)
         .min(paths.len())
@@ -218,7 +257,7 @@ pub fn hash_files<C: Checksum>(paths: &[PathBuf]) -> Vec<io::Result<FileEntry<C:
     let next = AtomicUsize::new(0);
     let done: Vec<Outcome<C::Sum>> = thread::scope(|scope| {
         let workers: Vec<_> = (0..threads)
-            .map(|_| scope.spawn(|| hash_until_none_are_left::<C>(paths, &next)))
+            .map(|_| scope.spawn(|| hash_until_none_are_left(paths, &next, start)))
             .collect();
         // A worker that panicked leaves its files without an outcome, and they are reported as
         // failures below.
@@ -243,11 +282,13 @@ pub fn hash_files<C: Checksum>(paths: &[PathBuf]) -> Vec<io::Result<FileEntry<C:
         .collect()
 }
 
-/// What one thread of [`hash_files`] does: it takes the next path that no thread has taken, which
-/// `next` counts, hashes the file there, and goes on until every path is taken.
+/// What one thread of [`hash_files_with`] does: it takes the next path that no thread has taken,
+/// which `next` counts, hashes the file there with a checksum from `start`, and goes on until
+/// every path is taken.
 fn hash_until_none_are_left<C: Checksum>(
     paths: &[PathBuf],
     next: &AtomicUsize,
+    start: &(impl Fn() -> C + Sync),
 ) -> Vec<Outcome<C::Sum>> {
     let mut buffer = vec![0u8; READ_BUFFER_BYTES];
     let mut done = Vec::new();
@@ -257,7 +298,7 @@ fn hash_until_none_are_left<C: Checksum>(
             break;
         };
         let outcome =
-            File::open(path).and_then(|mut file| hash_reader_with::<C>(&mut file, &mut buffer));
+            File::open(path).and_then(|mut file| hash_into(&mut file, &mut buffer, start()));
         done.push((index, outcome));
     }
     done
@@ -288,7 +329,7 @@ mod test {
             self.0 += bytes.iter().map(|byte| u64::from(*byte)).sum::<u64>();
         }
 
-        fn finish(self) -> u64 {
+        fn finish(self, _sha256: &Sha256Hash) -> u64 {
             self.0
         }
     }

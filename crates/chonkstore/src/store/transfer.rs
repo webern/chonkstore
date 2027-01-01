@@ -7,26 +7,13 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::thread;
 
-use chonkstore_storage::{Crc32c, Crc32cHasher};
+use chonkstore_storage::Digest;
 
 #[cfg(doc)]
-use super::{LocalStore, Store};
+use super::{LocalStore, Store, UploadChecker};
 #[cfg(doc)]
 use crate::model::Names;
-use crate::model::{Checksum, Key, Sha256Hash, hash_reader};
-
-/// The CRC-32C that an [`Upload`] carries, computed while a file is read for its sha256.
-impl Checksum for Crc32cHasher {
-    type Sum = Crc32c;
-
-    fn update(&mut self, bytes: &[u8]) {
-        Crc32cHasher::update(self, bytes);
-    }
-
-    fn finish(self) -> Crc32c {
-        Crc32cHasher::finish(&self)
-    }
-}
+use crate::model::{Key, Sha256Hash, hash_reader};
 
 /// A request to copy `key` out of the store to `destination`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -191,13 +178,14 @@ pub struct Upload {
     pub key: Key,
     /// The file whose bytes are stored.
     pub source: PathBuf,
-    /// The CRC-32C of the bytes that were hashed to give `key`. A bucket cannot compute a
-    /// sha256, but it refuses an upload whose bytes do not have this CRC-32C, so a file that
-    /// changed after it was hashed is not stored under the wrong name.
+    /// The checksum of the bytes that were hashed to give `key`, by the algorithm that
+    /// [`Store::upload_check`] of the store asks for, or `None` when it does not ask for one. A store
+    /// refuses an upload whose bytes do not have the checksum, so a file that changed after it
+    /// was hashed is not stored under the wrong name.
     ///
-    /// Hashing a file with [`hash_files`](crate::hash_files) and the checksum
-    /// [`Crc32cHasher`] gives it together with the sha256, in one read.
-    pub crc32c: Crc32c,
+    /// Hashing a file with [`hash_files_with`](crate::hash_files_with) and an
+    /// [`UploadChecker`] gives it together with the sha256, in one read.
+    pub check: Option<Digest>,
 }
 
 /// Why one transfer failed. Each transfer in a batch fails or succeeds on its own.
@@ -287,11 +275,9 @@ impl From<io::Error> for TransferError {
 mod test {
     use std::fs;
 
-    use anyhow::Result;
-    use chonkstore_storage::{Crc32c, Crc32cHasher};
-
     use super::{Download, TransferError};
-    use crate::model::{Key, Kind, Names, hash_reader};
+    use crate::model::{Key, Kind, Names};
+    use anyhow::Result;
 
     const HELLO: &str = "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03";
 
@@ -335,15 +321,6 @@ mod test {
         assert!(request.place(&first).is_ok());
         assert!(!first.exists());
         assert_eq!(fs::read(&request.destination)?, b"hello\n");
-        Ok(())
-    }
-
-    /// One read of a file gives the sha256 that names it and the CRC-32C its upload carries.
-    #[test]
-    fn hashing_gives_the_crc32c_of_an_upload() -> Result<()> {
-        let entry = hash_reader::<Crc32cHasher>(&b"hello\n"[..])?;
-        assert_eq!(entry.hash.to_string(), HELLO);
-        assert_eq!(entry.checksum, Crc32c::of_bytes(b"hello\n"));
         Ok(())
     }
 }

@@ -67,8 +67,7 @@ fn a_new_chonk_is_surveyed_from_scratch() -> Result<()> {
     let cut_points: Vec<&CutPoint> = survey.lock.lines.keys().collect();
     assert_eq!(cut_points, [&CutPoint::Root, &CutPoint::parse("album-a")?]);
     assert_eq!(survey.new_listings().count(), 2);
-    // Two files hold the same bytes, which are one object, and each file that was hashed has the
-    // CRC-32C its upload needs.
+    // Two files hold the same bytes, which are one object.
     let objects: Vec<Sha256Hash> = survey.new_objects().into_keys().collect();
     let mut expected = vec![
         Sha256Hash::of_bytes(b"{}"),
@@ -76,7 +75,6 @@ fn a_new_chonk_is_surveyed_from_scratch() -> Result<()> {
     ];
     expected.sort();
     assert_eq!(objects, expected);
-    assert!(survey.disk.values().all(|seen| seen.crc32c.is_some()));
     assert_eq!(survey.other_store, None);
     Ok(())
 }
@@ -127,9 +125,7 @@ fn the_local_index_tells_deleted_from_never_fetched() -> Result<()> {
     let unchanged = survey(&fixture, "photos", false)?;
     assert!(!unchanged.has_changes());
     assert!(unchanged.new_objects().is_empty());
-    assert!(unchanged.disk.values().all(|seen| seen.crc32c.is_none()));
     let rehashed = survey(&fixture, "photos", true)?;
-    assert!(rehashed.disk.values().all(|seen| seen.crc32c.is_some()));
     assert!(!rehashed.has_changes());
 
     fs::remove_file(fixture.tree().root().join("photos/album-a/pages/p1.jpg"))?;

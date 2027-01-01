@@ -138,7 +138,7 @@ mod tree;
 /// [`Transport`](storage::Transport) and [`TokenSource`](storage::TokenSource) traits that a
 /// [`BucketStore`] is built from, and the ones it has.
 pub use chonkstore_storage as storage;
-pub use chonkstore_storage::{BucketAddress, Crc32c, Crc32cHasher, Scheme};
+pub use chonkstore_storage::{BucketAddress, Digest, Scheme, UploadCheck};
 
 pub use cache::{ListingCache, Wanted};
 
@@ -152,13 +152,13 @@ pub use model::{
     Checksum, ChonkName, ChonkPath, CutPattern, CutPoint, Cuts, DEFAULT_COMMAND, DEFAULT_LOCK_DIR,
     DEFAULT_STATE_DIR, DEFAULT_STORE_ENV, DEFAULT_TEMP_SUFFIX, DEFAULT_TREE_DIR, Day, Description,
     FileEntry, FileSet, Key, Kind, ListedFile, Listing, Locations, LockFile, LockLine, Names, Part,
-    Prefix, Query, Sha256Hash, Within, hash_files, hash_reader,
+    Prefix, Query, Sha256Hash, Within, hash_files, hash_files_with, hash_reader, hash_reader_with,
 };
 pub use repo::{LockFiles, repo_root};
 pub use store::{
     Advice, BucketStore, Checked, Download, GcloudOpener, LocalStore, Opener, Openers,
     ProviderSettings, SETTINGS_FILE, Settings, Store, StoreAddress, Stored, TransferError, Upload,
-    Uploaded, open, open_address, place_all,
+    UploadChecker, Uploaded, open, open_address, place_all,
 };
 pub use survey::{Seen, Survey, Workspace, queries};
 pub use tree::{ChonkTree, Fetched, FileLock, Found, LocalIndex, Modified, OnDisk, Walked, walk};

@@ -1,11 +1,12 @@
 //! A repository and a local store in a temp directory, for tests of what reads both.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use chonkstore_storage::Crc32c;
+use chonkstore_storage::{Algorithm, CheckHasher, Digest, UploadCheck};
 use tempfile::TempDir;
 
 use crate::cache::ListingCache;
@@ -15,7 +16,9 @@ use crate::model::{
     Sha256Hash,
 };
 use crate::repo::git;
-use crate::store::{Checked, Download, LocalStore, Store, Stored, TransferError, Upload, Uploaded};
+use crate::store::{
+    Checked, Download, LocalStore, Store, Stored, TransferError, Upload, UploadChecker, Uploaded,
+};
 use crate::survey::Workspace;
 use crate::tree::ChonkTree;
 
@@ -103,7 +106,7 @@ impl Fixture {
             let request = Upload {
                 key: Key { kind, hash },
                 source,
-                crc32c: Crc32c::of_bytes(&bytes),
+                check: None,
             };
             if let Some(Err(error)) = self.store.upload(&[request])?.pop() {
                 bail!("uploading: {error}");
@@ -223,6 +226,93 @@ impl Store for Flaky {
 
     fn upload(&self, requests: &[Upload]) -> crate::Result<Vec<Result<Uploaded, TransferError>>> {
         self.store.upload(requests)
+    }
+
+    fn list(&self, prefix: Prefix) -> crate::Result<Vec<Stored>> {
+        self.store.list(prefix)
+    }
+}
+
+/// A checksum that no storage service verifies, and that this crate knows only as an
+/// [`Algorithm`]: every byte added up, as eight bytes, least significant first.
+pub(crate) const BYTE_SUM: Algorithm = Algorithm::new("byte-sum", || Box::new(ByteSum(0)));
+
+struct ByteSum(u64);
+
+impl CheckHasher for ByteSum {
+    fn update(&mut self, bytes: &[u8]) {
+        self.0 += bytes.iter().map(|byte| u64::from(*byte)).sum::<u64>();
+    }
+
+    fn finish(self: Box<Self>) -> Vec<u8> {
+        self.0.to_le_bytes().to_vec()
+    }
+}
+
+/// A store that verifies each upload the way a storage service does. It says which checksum it
+/// verifies, computes that checksum of the bytes it is sent, and refuses an upload that does not
+/// carry the same one. What it accepts it keeps in `store`.
+pub(crate) struct Verifying {
+    pub(crate) store: LocalStore,
+    /// The checksum this store says it verifies.
+    pub(crate) asked: UploadCheck,
+    /// What each upload it accepted carried, in the order they came.
+    pub(crate) carried: RefCell<Vec<Option<Digest>>>,
+}
+
+impl Verifying {
+    pub(crate) fn new(store: LocalStore, asked: UploadCheck) -> Self {
+        Self {
+            store,
+            asked,
+            carried: RefCell::default(),
+        }
+    }
+
+    /// Takes one upload, if it carries the checksum of the bytes of its file.
+    fn verified(&self, request: &Upload) -> Result<Uploaded, TransferError> {
+        let bytes = fs::read(&request.source)?;
+        let sha256 = Sha256Hash::of_bytes(&bytes);
+        if request.check != UploadChecker::of_bytes(self.asked, &bytes, &sha256) {
+            return Err(TransferError::Other("the checksum is wrong".to_owned()));
+        }
+        let mut outcomes = self
+            .store
+            .upload(std::slice::from_ref(request))
+            .map_err(|error| TransferError::Other(error.to_string()))?;
+        let outcome = outcomes
+            .pop()
+            .unwrap_or(Err(TransferError::Other("no outcome".to_owned())))?;
+        self.carried.borrow_mut().push(request.check.clone());
+        Ok(outcome)
+    }
+}
+
+impl Store for Verifying {
+    fn identity(&self) -> String {
+        self.store.identity()
+    }
+
+    fn exists(&self, keys: &[Key]) -> crate::Result<BTreeSet<Key>> {
+        self.store.exists(keys)
+    }
+
+    fn download(
+        &self,
+        requests: &[Download],
+    ) -> crate::Result<Vec<Result<Checked, TransferError>>> {
+        self.store.download(requests)
+    }
+
+    fn upload_check(&self) -> UploadCheck {
+        self.asked
+    }
+
+    fn upload(&self, requests: &[Upload]) -> crate::Result<Vec<Result<Uploaded, TransferError>>> {
+        Ok(requests
+            .iter()
+            .map(|request| self.verified(request))
+            .collect())
     }
 
     fn list(&self, prefix: Prefix) -> crate::Result<Vec<Stored>> {

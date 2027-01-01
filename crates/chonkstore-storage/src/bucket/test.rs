@@ -10,6 +10,7 @@ use anyhow::{Context, Result};
 
 use super::{Bucket, Download, PageRequest, RUN, Upload};
 use crate::address::{BucketAddress, BucketLocation, Scheme};
+use crate::check::{Algorithm, CheckHasher, Digest, UploadCheck};
 use crate::crc32c::Crc32c;
 use crate::error::{self, Error, ErrorKind};
 use crate::google::GoogleCloudStorage;
@@ -212,7 +213,7 @@ fn an_upload_outlives_its_token() -> Result<()> {
             Ok(Upload {
                 name: ObjectName::new(&format!("object-{index}"))?,
                 source: source.clone(),
-                crc32c: Crc32c::of_bytes(b"anything"),
+                check: Some(Crc32c::of_bytes(b"anything").into()),
             })
         })
         .collect::<Result<_>>()?;
@@ -269,7 +270,7 @@ fn uploads() -> Result<()> {
             Ok(Upload {
                 name: ObjectName::new(name)?,
                 source: source.clone(),
-                crc32c: Crc32c::of_bytes(b"123456789"),
+                check: Some(Crc32c::of_bytes(b"123456789").into()),
             })
         })
         .collect::<Result<_>>()?;
@@ -443,7 +444,7 @@ fn a_root_holds_everything() -> Result<()> {
     bucket.upload(&[Upload {
         name: name.clone(),
         source,
-        crc32c: Crc32c::of_bytes(b"abc"),
+        check: Some(Crc32c::of_bytes(b"abc").into()),
     }])?;
     bucket.download(&[Download {
         name,
@@ -536,10 +537,39 @@ fn a_bucket_refuses_an_address_of_another_scheme() -> Result<()> {
 /// port, which its addresses give as `keyed://<host>:<port>`. A request carries a key in a header
 /// of its own, the service answers 419 to a key it no longer accepts, and it answers an upload
 /// with 201 when it stored the bytes and 409 when the object was there.
+///
+/// The service checks an upload against the sum of its bytes, which is [`BYTE_SUM`] and is sent
+/// in the header `x-sum`, unless the provider was made with `unverified`.
 #[derive(Default)]
 struct Keyed {
     /// How many times the key has been renewed. The key is `key-<renewals>`.
     renewals: Cell<u32>,
+    /// Whether the service does not check the bytes of an upload.
+    unverified: bool,
+}
+
+/// The checksum of the made-up service: every byte added up, as eight bytes, least significant
+/// first. No storage service checks it, and this crate knows it only as an [`Algorithm`].
+const BYTE_SUM: Algorithm = Algorithm::new("byte-sum", || Box::new(ByteSum(0)));
+
+struct ByteSum(u64);
+
+impl CheckHasher for ByteSum {
+    fn update(&mut self, bytes: &[u8]) {
+        self.0 += bytes.iter().map(|byte| u64::from(*byte)).sum::<u64>();
+    }
+
+    fn finish(self: Box<Self>) -> Vec<u8> {
+        self.0.to_le_bytes().to_vec()
+    }
+}
+
+/// The [`BYTE_SUM`] of `bytes`, computed the way a caller of a bucket computes whichever
+/// checksum it is asked for.
+fn byte_sum(bytes: &[u8]) -> Digest {
+    let mut hasher = BYTE_SUM.start();
+    hasher.update(bytes);
+    Digest::new(BYTE_SUM.name(), hasher.finish())
 }
 
 /// The scheme of the addresses of [`Keyed`].
@@ -577,17 +607,32 @@ impl Provider for Keyed {
     ) -> error::Result<Vec<Request>> {
         let HostAndPort { host, port } = place;
         let request = |operation: &Operation| match operation {
-            Operation::Upload { name, from, .. } => Ok(Request {
-                url: format!("https://{host}:{port}/{name}"),
-                headers: vec![Header {
+            Operation::Upload { name, from, check } => {
+                let mut headers = vec![Header {
                     name: "x-key",
                     value: format!("key-{}", self.renewals.get()),
-                }],
-                action: Action::Put { from: from.clone() },
-            }),
+                }];
+                headers.extend(check.iter().map(|digest| Header {
+                    name: "x-sum",
+                    value: format!("{}={:?}", digest.algorithm(), digest.bytes()),
+                }));
+                Ok(Request {
+                    url: format!("https://{host}:{port}/{name}"),
+                    headers,
+                    action: Action::Put { from: from.clone() },
+                })
+            }
             _ => Err(Error::new(ErrorKind::Failed, "the test only uploads")),
         };
         operations.iter().map(request).collect()
+    }
+
+    fn upload_check(&self) -> UploadCheck {
+        if self.unverified {
+            UploadCheck::Unverified
+        } else {
+            UploadCheck::Computed(BYTE_SUM)
+        }
     }
 
     fn unauthorized(&self, status: u16) -> bool {
@@ -633,6 +678,8 @@ impl Provider for Keyed {
 struct KeyedService {
     keys: RefCell<Vec<String>>,
     urls: RefCell<Vec<String>>,
+    /// The `x-sum` header of each request, or `None` for a request that did not have one.
+    sums: RefCell<Vec<Option<String>>>,
 }
 
 impl Transport for KeyedService {
@@ -643,6 +690,8 @@ impl Transport for KeyedService {
                 let key = header(request, "x-key").unwrap_or_default();
                 self.keys.borrow_mut().push(key.to_owned());
                 self.urls.borrow_mut().push(request.url.clone());
+                let sum = header(request, "x-sum").map(ToOwned::to_owned);
+                self.sums.borrow_mut().push(sum);
                 Ok(match (key, request.url.ends_with("/present")) {
                     ("key-0", _) => 419,
                     (_, true) => 409,
@@ -663,7 +712,7 @@ fn a_provider_that_is_unlike_cloud_storage() -> Result<()> {
         Ok(Upload {
             name: ObjectName::new(name)?,
             source: "unread".into(),
-            crc32c: Crc32c::of_bytes(b""),
+            check: Some(byte_sum(b"")),
         })
     };
     let requests: Vec<Upload> = ["new", "present"]
@@ -687,6 +736,101 @@ fn a_provider_that_is_unlike_cloud_storage() -> Result<()> {
         bucket.transport.urls.borrow().last().map(String::as_str),
         Some("https://vault.example:8443/tmp/present")
     );
+    Ok(())
+}
+
+/// An upload of a file that the transports of these tests do not read, which carries `check`.
+fn upload(name: &str, check: Option<Digest>) -> Result<Upload> {
+    Ok(Upload {
+        name: ObjectName::new(name)?,
+        source: "unread".into(),
+        check,
+    })
+}
+
+/// The provider says which checksum its service verifies, and the bucket sends an upload only
+/// when it carries that one. So bytes that the service could not check are never stored, and the
+/// other uploads of the batch go on.
+#[test]
+fn an_upload_carries_the_check_its_provider_asks_for() -> Result<()> {
+    let address = BucketAddress::parse("keyed://vault.example:8443").context("no `://`")??;
+    let keyed = Keyed {
+        renewals: Cell::new(1),
+        unverified: false,
+    };
+    let bucket = Bucket::new(address, keyed, KeyedService::default())?;
+    assert_eq!(bucket.upload_check().algorithm(), Some("byte-sum"));
+    let requests = [
+        upload("unchecked", None)?,
+        upload("summed", Some(byte_sum(b"abc")))?,
+        upload("other", Some(Crc32c::of_bytes(b"abc").into()))?,
+    ];
+    let outcomes = bucket.upload(&requests)?;
+    let kinds: Vec<_> = outcomes
+        .iter()
+        .map(|outcome| outcome.as_ref().map_err(Error::kind))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            Err(ErrorKind::Failed),
+            Ok(&Uploaded::Created),
+            Err(ErrorKind::Failed)
+        ]
+    );
+    let refused = outcomes.first().and_then(|outcome| outcome.as_ref().err());
+    assert_eq!(
+        refused.map(ToString::to_string).as_deref(),
+        Some(
+            "the upload of unchecked does not carry the byte-sum of its bytes, which the storage \
+             service checks an upload against"
+        )
+    );
+    // 97 + 98 + 99 is 294, which is 38 and then 1 times 256.
+    assert_eq!(
+        *bucket.transport.sums.borrow(),
+        [Some("byte-sum=[38, 1, 0, 0, 0, 0, 0, 0]".to_owned())]
+    );
+    Ok(())
+}
+
+/// A provider whose service does not check an upload is not sent a checksum, whatever the upload
+/// carries.
+#[test]
+fn a_provider_that_asks_for_no_check_is_sent_none() -> Result<()> {
+    let address = BucketAddress::parse("keyed://vault.example:8443").context("no `://`")??;
+    let keyed = Keyed {
+        renewals: Cell::new(1),
+        unverified: true,
+    };
+    let bucket = Bucket::new(address, keyed, KeyedService::default())?;
+    assert_eq!(bucket.upload_check().algorithm(), None);
+    let requests = [
+        upload("bare", None)?,
+        upload("summed", Some(byte_sum(b"abc")))?,
+    ];
+    let outcomes = bucket.upload(&requests)?;
+    assert!(outcomes.iter().all(Result::is_ok), "{outcomes:?}");
+    assert_eq!(*bucket.transport.sums.borrow(), [None, None]);
+    Ok(())
+}
+
+/// Cloud Storage checks the CRC-32C of an upload, so an upload without it is not sent.
+#[test]
+fn cloud_storage_refuses_an_upload_without_its_crc32c() -> Result<()> {
+    let bucket = bucket(|_: &str, _: &str| (200, String::new()))?;
+    assert_eq!(bucket.upload_check().algorithm(), Some("crc32c"));
+    let outcomes = bucket.upload(&[Upload {
+        name: ObjectName::new("a")?,
+        source: "unread".into(),
+        check: Some(Digest::sha256([0; 32])),
+    }])?;
+    let kinds: Vec<_> = outcomes
+        .iter()
+        .map(|o| o.as_ref().map_err(Error::kind))
+        .collect();
+    assert_eq!(kinds, [Err(ErrorKind::Failed)]);
+    assert!(bucket.transport.sent.borrow().is_empty());
     Ok(())
 }
 

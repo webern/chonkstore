@@ -53,6 +53,7 @@
 
 mod address;
 mod bucket;
+mod check;
 mod crc32c;
 mod error;
 mod google;
@@ -63,6 +64,7 @@ mod transport;
 
 pub use self::address::{BucketAddress, BucketLocation, BucketRoot, Scheme};
 pub use self::bucket::{Bucket, Download, PageRequest, RUN, Upload};
+pub use self::check::{Algorithm, CheckHasher, Digest, UploadCheck};
 pub use self::crc32c::{Crc32c, Crc32cHasher};
 pub use self::error::{Error, ErrorKind, Location, Result};
 pub use self::google::{BucketName, Gcloud, GoogleCloudStorage};

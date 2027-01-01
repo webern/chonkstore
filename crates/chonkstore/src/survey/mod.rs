@@ -9,17 +9,17 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use chonkstore_storage::{Crc32c, Crc32cHasher};
+use chonkstore_storage::{Digest, UploadCheck};
 
 use self::read::Read;
 use crate::cache::ListingCache;
 use crate::error::{InContext, Result, error};
 use crate::model::{
     ChonkName, ChonkPath, CutPoint, Day, Description, FileSet, ListedFile, Listing, Locations,
-    LockFile, Query, Sha256Hash, Within, hash_files,
+    LockFile, Query, Sha256Hash, Within, hash_files_with,
 };
 use crate::repo::LockFiles;
-use crate::store::{SETTINGS_FILE, Store};
+use crate::store::{SETTINGS_FILE, Store, UploadChecker};
 use crate::tree::{ChonkTree, Fetched, Found, LocalIndex, Modified, Walked, walk};
 
 /// The worktree a survey looks at, and the store it compares the worktree with.
@@ -49,9 +49,13 @@ pub struct Seen {
     /// Its sha256 and size: as it was hashed now, or as the local index recorded them when its size
     /// and modification time are what the index recorded.
     pub entry: ListedFile,
-    /// The CRC-32C of its bytes, when they were hashed. A file the local index vouched for was not
-    /// read, and does not have one until it has to be uploaded.
-    pub crc32c: Option<Crc32c>,
+    /// The checksum that the store of the survey verifies an upload of the file against, when the
+    /// survey hashed the file and the store asks for a checksum.
+    ///
+    /// It is `None` for a file the local index vouched for, which was not read, and for every
+    /// file when the store does not verify a checksum. A publish works the checksum out when the
+    /// file has to be uploaded.
+    pub check: Option<Digest>,
     /// Where it is on disk.
     pub file: PathBuf,
     /// When it was last modified, before it was hashed. `None` for a file modified before 1970,
@@ -148,6 +152,9 @@ struct Start {
     old: LockFile,
     index: LocalIndex,
     scope: Scope,
+    /// The checksum the store verifies an upload against, which is computed for each file that is
+    /// hashed.
+    asked: UploadCheck,
 }
 
 /// The files added, changed and deleted between two sets of files, each by path in the chonk.
@@ -326,6 +333,7 @@ impl Start {
             old,
             index,
             scope,
+            asked: workspace.store.upload_check(),
         })
     }
 
@@ -402,7 +410,7 @@ impl Start {
                 Some(fetched) if !rehash && fetched.matches(&metadata) => {
                     let found = Seen {
                         entry: fetched.file,
-                        crc32c: None,
+                        check: None,
                         file,
                         modified,
                     };
@@ -412,15 +420,18 @@ impl Start {
             }
         }
         let paths: Vec<PathBuf> = to_hash.iter().map(|(_, file, _)| file.clone()).collect();
-        let entries = hash_files::<Crc32cHasher>(&paths);
+        let entries = hash_files_with(&paths, || UploadChecker::new(self.asked));
         for ((path, file, modified), entry) in to_hash.into_iter().zip(entries) {
             let entry = entry.map_err(|e| {
                 let shown = self.tree.shown(&self.chonk, &path);
                 error!(Unavailable, source = e, "hashing {shown}")
             })?;
             let found = Seen {
-                entry: entry.into(),
-                crc32c: Some(entry.checksum),
+                entry: ListedFile {
+                    hash: entry.hash,
+                    size: entry.size,
+                },
+                check: entry.checksum,
                 file,
                 modified,
             };

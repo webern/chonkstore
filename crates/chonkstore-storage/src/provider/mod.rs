@@ -12,7 +12,7 @@
 use std::path::PathBuf;
 
 use crate::address::{BucketLocation, Scheme};
-use crate::crc32c::Crc32c;
+use crate::check::{Digest, UploadCheck};
 use crate::error::Result;
 use crate::transport::Request;
 
@@ -43,8 +43,10 @@ pub enum Operation {
         name: String,
         /// The file whose bytes are stored.
         from: PathBuf,
-        /// The CRC-32C of the bytes the caller means to store.
-        crc32c: Crc32c,
+        /// The checksum of the bytes the caller means to store, by the algorithm that
+        /// [`Provider::upload_check`] asks for. It is `None` when the provider asks for
+        /// [`UploadCheck::Unverified`], and only then.
+        check: Option<Digest>,
     },
     /// Write one page of the names that start with a prefix into a file, in whatever form the
     /// service lists them. [`Provider::listed`] reads the status of the answer, and
@@ -168,6 +170,14 @@ pub trait Provider {
     /// tells the caller of the bucket what to do, and the bucket gives up the whole batch.
     fn requests(&self, place: &Self::Place, operations: &[Operation]) -> Result<Vec<Request>>;
 
+    /// Which checksum the service verifies the bytes of an upload against. The caller of the
+    /// bucket computes that one as it reads the file, and each [`Operation::Upload`] carries it.
+    ///
+    /// A provider asks for the strongest check its service makes, so that a file that changed
+    /// after its caller hashed it is refused and not stored. One whose service does not check
+    /// says [`UploadCheck::Unverified`].
+    fn upload_check(&self) -> UploadCheck;
+
     /// Whether `status` means that the service did not accept the proof of who was asking, and
     /// may accept a new one. An expired token is answered this way.
     ///
@@ -240,6 +250,10 @@ impl<P: Provider + ?Sized> Provider for Box<P> {
 
     fn requests(&self, place: &Self::Place, operations: &[Operation]) -> Result<Vec<Request>> {
         (**self).requests(place, operations)
+    }
+
+    fn upload_check(&self) -> UploadCheck {
+        (**self).upload_check()
     }
 
     fn unauthorized(&self, status: u16) -> bool {

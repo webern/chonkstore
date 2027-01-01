@@ -11,6 +11,7 @@ use std::path::Path;
 
 use chonkstore_storage::{
     self as storage, Bucket, Listed, ObjectName, Page, PageRequest, Provider, RUN, Transport,
+    UploadCheck,
 };
 
 use super::{Checked, Download, Store, Stored, TransferError, Upload, Uploaded, place_all};
@@ -27,8 +28,9 @@ const MOST_HEADS: usize = 100;
 /// under it, as `<root>/objects/sha256/...`, and nothing outside it is touched.
 ///
 /// The bucket refuses an upload whose object exists already, which is success here because the
-/// same name means the same bytes. It also refuses bytes that do not have the CRC-32C the upload
-/// names, so a file that changed after it was hashed is not stored under the wrong name.
+/// same name means the same bytes. It also refuses bytes that do not have the checksum the upload
+/// carries, so a file that changed after it was hashed is not stored under the wrong name. Which
+/// checksum that is, the provider of the bucket says.
 ///
 /// The bucket deals with an expired sign-in itself, as the [`Store`] trait asks: it has its
 /// provider renew the sign-in and sends the transfer again once.
@@ -365,6 +367,11 @@ impl<P: Provider, X: Transport> Store for BucketStore<P, X> {
         Ok(outcomes)
     }
 
+    /// The checksum the provider of the bucket says its storage service verifies.
+    fn upload_check(&self) -> UploadCheck {
+        self.bucket.upload_check()
+    }
+
     fn upload(&self, requests: &[Upload]) -> Result<Vec<Result<Uploaded, TransferError>>> {
         let uploads: Vec<storage::Upload> = requests
             .iter()
@@ -372,7 +379,7 @@ impl<P: Provider, X: Transport> Store for BucketStore<P, X> {
                 Ok(storage::Upload {
                     name: object_name(&request.key)?,
                     source: request.source.clone(),
-                    crc32c: request.crc32c,
+                    check: request.check.clone(),
                 })
             })
             .collect::<Result<_>>()?;
@@ -684,7 +691,7 @@ mod test {
         let upload = |key: Key| Upload {
             key,
             source: source.clone(),
-            crc32c: Crc32c::of_bytes(b"123456789"),
+            check: Some(Crc32c::of_bytes(b"123456789").into()),
         };
         let outcomes = faked.store.upload(&[
             upload(object(b"new")),
