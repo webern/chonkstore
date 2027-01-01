@@ -1,4 +1,4 @@
-# The Rust we build with, not the oldest supported.
+# The Rust we build with.
 [toolchain]
 channel = "1.100.0"
 components = ["rustfmt", "clippy"]

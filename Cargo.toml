@@ -8,7 +8,7 @@ resolver = "3"
 # scripts/bump-version.sh writes it.
 version = "0.0.0"
 edition = "2024"
-# The oldest Rust supported, not the one we build with.
+# The oldest Rust the crates support.
 rust-version = "1.89"
 license = "MIT"
 repository = "https://github.com/webern/chonkstore"
