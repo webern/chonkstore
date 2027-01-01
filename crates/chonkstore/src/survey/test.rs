@@ -8,7 +8,7 @@ use super::{Survey, queries};
 use crate::ErrorKind;
 use crate::model::{ChonkName, ChonkPath, CutPoint, Query, Sha256Hash, Within};
 use crate::store::Store;
-use crate::testing::Fixture;
+use crate::tests::fixture::Fixture;
 
 /// The files of the chonk `photos` that most tests publish.
 const PHOTOS: [(&str, &[u8]); 4] = [
