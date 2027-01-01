@@ -18,7 +18,9 @@ that naming is in the `chonkstore` crate. Another caller keeps its objects under
 own.
 
 A bucket is reached at a `BucketAddress`, such as `gs://<bucket>` or `gs://<bucket>/<root>`. The
-text before `://` is the `Scheme`, which says which storage service the bucket is in. With a root,
+text before `://` is the `Scheme`, which says which storage service the bucket is in. A scheme is
+any lowercase text of the shape a URL gives one, so an address is read whether or not this crate has
+a provider for its service. With a root,
 every name is a name under it and nothing outside it is touched, so a trial runs the same code as
 the real thing in a corner of the bucket.
 
@@ -49,9 +51,11 @@ once more. The transport knows nothing of any storage service.
 Each of the three is a trait, and a new one is a new type that implements it. The rest of the crate
 does not change.
 
-- A storage service: implement `Provider` for it, and add its scheme to `Scheme`. Its provider
-  decides how requests are authorized, so a service that signs each request with a key fits as well
-  as one that takes a token. `src/google/` is the one to read first.
+- A storage service: implement `Provider` for it, and choose the scheme of its addresses, which
+  `Provider::scheme` gives. `Scheme::from_static("s3")` makes one, and as a constant it is checked
+  when the program is compiled. Its provider decides how requests are authorized, so a service that
+  signs each request with a key fits as well as one that takes a token. `src/google/` is the one to
+  read first.
 - A way to sign in: implement `TokenSource`, which gives an access token and says how long it has
   left. The provider keeps the token and asks for a new one when it is about to expire or the
   service refuses it. `Gcloud` is the short example, and `SignIn` the long one.
@@ -62,13 +66,60 @@ does not change.
 The tests of a provider run against a transport that the test writes, which answers from memory, so
 they need no network. A new provider is tested the same way.
 
-The `chonkstore` command chooses among them in one function, `open_bucket` in
-`crates/chonkstore/src/store/open.rs`. It builds the provider for the scheme of the address, with
-`Gcloud` and `Curl`. A new scheme gets an arm there. `TokenSource` and `Transport` are implemented
-for a box, so a program can choose which to use when it runs.
+None of the three has to be in this crate. A crate of its own that depends on this one implements
+the trait, and a `Bucket` takes it as it takes the ones here.
 
-A program with its own needs does not go through that function. It builds a `Bucket` from the
-provider and the transport it brings, and hands it to `BucketStore::new` of the `chonkstore` crate.
+### Having chonkstore use it
+
+The `chonkstore` crate chooses what reaches a bucket by the scheme of its address. Its `Opener`
+trait has two methods: `scheme`, which says which addresses an opener takes, and `open`, which
+builds the store for one address. `Openers` is the set a program chooses from. The default set has
+`GcloudOpener`, which opens `gs://` with `GoogleCloudStorage`, `Gcloud` and `Curl`, and is what the
+`chonkstore` command uses.
+
+So a provider in another crate reaches chonkstore in three steps, none of which changes this
+repository:
+
+1. Implement `Provider` for the service, with a scheme of its own.
+2. Implement `Opener` for that scheme. Its `open` builds a `Bucket` from the provider and a
+   transport, and hands it to `BucketStore::new`.
+3. In the program, open the store with `Openers::default().with(<the opener>)`. A `store.toml` that
+   names an address of the new scheme then opens through it.
+
+```rust
+use chonkstore::storage::{Bucket, Curl};
+use chonkstore::{
+    BucketAddress, BucketStore, Error, ErrorKind, Opener, Openers, Result, Scheme, Store,
+};
+
+const S3: Scheme = Scheme::from_static("s3").expect("`s3` is a scheme");
+
+struct S3Opener;
+
+impl Opener for S3Opener {
+    fn scheme(&self) -> Scheme {
+        S3
+    }
+
+    fn open(&self, address: BucketAddress) -> Result<Box<dyn Store>> {
+        // `S3Provider` is the `Provider` of step 1, whose `scheme` also gives `S3`.
+        let bucket = Bucket::new(address, S3Provider::new(), Curl)
+            .map_err(|e| Error::new(ErrorKind::InvalidInput, "opening the store").with_source(e))?;
+        Ok(Box::new(BucketStore::new(bucket)))
+    }
+}
+
+let store = Openers::default().with(S3Opener).open(&repo, &locations)?;
+```
+
+An address whose scheme no opener of the set takes is an error that names the schemes the set does
+take. A set has one opener for a scheme, and adding a second replaces the first. So a program that
+reaches `gs://` its own way, with `SignIn` and `Https` say, adds its own opener for `Scheme::GS` in
+place of `GcloudOpener`. `TokenSource` and `Transport` are implemented for a box, so an opener can
+choose which to use when it runs.
+
+A program can also leave `Openers` aside, build a `Bucket` from the provider and the transport it
+brings, and hand it to `BucketStore::new` itself.
 
 ## Signing in from an app
 

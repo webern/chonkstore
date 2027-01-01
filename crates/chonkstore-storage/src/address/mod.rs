@@ -1,37 +1,94 @@
 //! Where a caller keeps its objects: which storage service, which bucket there, and the root it
 //! works under in that bucket.
 
+use std::borrow::Cow;
 use std::fmt;
 
 use crate::name::{BucketName, InvalidName};
 
 /// Which storage service an address is in, as the text before `://` says: `gs` in
-/// `gs://example-bucket`.
+/// `gs://example-bucket`. It displays as that text.
 ///
-/// A caller that is given an address as text reads the scheme to choose the
-/// [`Provider`](crate::Provider) that speaks to that service. Each provider says which scheme is
-/// its own with [`Provider::scheme`](crate::Provider::scheme).
+/// A scheme is a lowercase letter followed by lowercase letters, digits, `+`, `-` and `.`, which
+/// is how a URL writes one. Any such text is a scheme, whether or not a
+/// [`Provider`](crate::Provider) for it exists: an address can be read before anyone has decided
+/// what will speak to its service.
 ///
-/// A new service is added here as a variant, with its text in [`Scheme::as_str`] and its entry
-/// in the list that [`BucketAddress::parse`] reads from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Scheme {
-    /// `gs`: Google Cloud Storage, which
-    /// [`GoogleCloudStorage`](crate::GoogleCloudStorage) speaks to.
-    Gs,
-}
+/// A caller that is given an address as text reads the scheme to choose the provider that speaks
+/// to that service. Each provider says which scheme is its own with
+/// [`Provider::scheme`](crate::Provider::scheme), and a [`Bucket`](crate::Bucket) refuses an
+/// address whose scheme is not that of its provider.
+///
+/// [`Scheme::GS`] is the scheme of the provider this crate has. A provider written in another
+/// crate makes its own, which the compiler checks when it is a constant:
+///
+/// ```
+/// use chonkstore_storage::Scheme;
+///
+/// const S3: Scheme = Scheme::from_static("s3").expect("`s3` is a scheme");
+/// assert_eq!(S3.to_string(), "s3");
+/// assert_eq!(Scheme::new("s3"), Ok(S3));
+/// assert!(Scheme::new("S3").is_err());
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Scheme(Cow<'static, str>);
 
 impl Scheme {
-    /// Every scheme, which is what an address is read against.
-    const ALL: [Self; 1] = [Self::Gs];
+    /// `gs`: Google Cloud Storage, which [`GoogleCloudStorage`](crate::GoogleCloudStorage)
+    /// speaks to.
+    pub const GS: Self = Self(Cow::Borrowed("gs"));
+
+    /// Checks that `text` is a scheme, as the type describes one. This is for text that is read
+    /// when the program runs, such as the start of an address.
+    ///
+    /// # Errors
+    ///
+    /// When it is not.
+    pub fn new(text: &str) -> Result<Self, InvalidName> {
+        if !well_formed(text.as_bytes()) {
+            return Err(InvalidName::new(format!(
+                "`{text}://` cannot start the address of a bucket: what is before `://` says \
+                 which storage service the bucket is in, as `gs` does, and must be a lowercase \
+                 letter followed by lowercase letters, digits, `+`, `-` and `.`"
+            )));
+        }
+        Ok(Self(Cow::Owned(text.to_owned())))
+    }
+
+    /// The scheme whose text is `text`, or `None` when `text` is not a scheme, as the type
+    /// describes one. This is for a scheme that is written in the source code, and it can make a
+    /// constant, as the example of the type does.
+    #[must_use]
+    pub const fn from_static(text: &'static str) -> Option<Self> {
+        if well_formed(text.as_bytes()) {
+            Some(Self(Cow::Borrowed(text)))
+        } else {
+            None
+        }
+    }
 
     /// The scheme as an address writes it, without the `://`.
     #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Gs => "gs",
-        }
+    pub fn as_str(&self) -> &str {
+        &self.0
     }
+}
+
+/// Whether `text` is a lowercase letter followed by lowercase letters, digits, `+`, `-` and `.`.
+const fn well_formed(text: &[u8]) -> bool {
+    let [first, rest @ ..] = text else {
+        return false;
+    };
+    let mut fine = first.is_ascii_lowercase();
+    let mut rest = rest;
+    while let [byte, after @ ..] = rest {
+        fine = fine
+            && (byte.is_ascii_lowercase()
+                || byte.is_ascii_digit()
+                || matches!(byte, b'+' | b'-' | b'.'));
+        rest = after;
+    }
+    fine
 }
 
 impl fmt::Display for Scheme {
@@ -102,8 +159,9 @@ impl BucketAddress {
     ///
     /// # Errors
     ///
-    /// When the scheme is not one of [`Scheme`], or what follows it is not the name of a bucket,
-    /// or not a root.
+    /// When the text before `://` is not a [`Scheme`], or what follows it is not the name of a
+    /// bucket, or not a root. A scheme that no provider takes is not an error here: whoever builds
+    /// the [`Bucket`](crate::Bucket) finds that out.
     #[must_use]
     pub fn parse(text: &str) -> Option<Result<Self, InvalidName>> {
         let (scheme, rest) = text.split_once("://")?;
@@ -112,15 +170,7 @@ impl BucketAddress {
 
     /// Reads an address from the text before its `://` and the text after it.
     fn parse_parts(scheme: &str, rest: &str) -> Result<Self, InvalidName> {
-        let known = Scheme::ALL
-            .into_iter()
-            .find(|known| known.as_str() == scheme);
-        let scheme = known.ok_or_else(|| {
-            let all = Scheme::ALL.map(|known| format!("`{known}://`")).join(", ");
-            InvalidName::new(format!(
-                "`{scheme}://` is not a kind of bucket address this program knows. It knows {all}"
-            ))
-        })?;
+        let scheme = Scheme::new(scheme)?;
         let (bucket, root) = match rest.split_once('/') {
             None => (rest, None),
             Some((bucket, root)) => (bucket, Some(root)),
@@ -188,12 +238,12 @@ mod test {
     fn addresses() {
         let bucket = BucketName::new("example-bucket").unwrap();
         let top = BucketAddress {
-            scheme: Scheme::Gs,
+            scheme: Scheme::GS,
             bucket: bucket.clone(),
             root: None,
         };
         let under = BucketAddress {
-            scheme: Scheme::Gs,
+            scheme: Scheme::GS,
             bucket,
             root: Some(BucketRoot::new("tmp/run-1").unwrap()),
         };
@@ -211,8 +261,10 @@ mod test {
             "gs://Example",
             "gs://example-bucket/",
             "gs://example-bucket/a/../b",
-            "ftp://example-bucket",
             "GS://example-bucket",
+            "://example-bucket",
+            "3d://example-bucket",
+            "g s://example-bucket",
         ] {
             assert!(
                 BucketAddress::parse(bad).is_some_and(|parsed| parsed.is_err()),
@@ -221,15 +273,15 @@ mod test {
         }
     }
 
-    /// An address of a service that is not known says which ones are.
+    /// The parser does not know which services have a provider, so any scheme is read.
     #[test]
-    fn an_unknown_scheme_names_the_known_ones() {
-        let message = BucketAddress::parse("ftp://example-bucket")
-            .and_then(Result::err)
-            .map(|error| error.to_string());
-        assert_eq!(
-            message.as_deref(),
-            Some("`ftp://` is not a kind of bucket address this program knows. It knows `gs://`")
-        );
+    fn an_address_of_any_scheme_is_read() {
+        let address = BucketAddress::parse("made-up+v2://example-bucket/tmp")
+            .and_then(Result::ok)
+            .unwrap();
+        assert_eq!(address.scheme.as_str(), "made-up+v2");
+        assert_eq!(address.to_string(), "made-up+v2://example-bucket/tmp");
+        assert_eq!(Scheme::new("gs"), Ok(Scheme::GS));
+        assert_eq!(Scheme::from_static("Gs"), None);
     }
 }

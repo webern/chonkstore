@@ -47,7 +47,7 @@ impl<T: TokenSource> GoogleCloudStorage<T> {
 
 impl<T: TokenSource> Provider for GoogleCloudStorage<T> {
     fn scheme(&self) -> Scheme {
-        Scheme::Gs
+        Scheme::GS
     }
 
     fn requests(&self, bucket: &BucketName, operations: &[Operation]) -> Result<Vec<Request>> {

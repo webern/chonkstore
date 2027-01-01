@@ -31,13 +31,18 @@
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let address = BucketAddress::parse("gs://example-bucket/tmp/run-1").ok_or("not a bucket")??;
-//! let bucket = match address.scheme {
-//!     Scheme::Gs => Bucket::new(address, GoogleCloudStorage::new(Gcloud), Curl)?,
+//! let bucket = if address.scheme == Scheme::GS {
+//!     Bucket::new(address, GoogleCloudStorage::new(Gcloud), Curl)?
+//! } else {
+//!     return Err(format!("nothing here speaks to `{}://`", address.scheme).into());
 //! };
 //! assert_eq!(bucket.address().to_string(), "gs://example-bucket/tmp/run-1");
 //! # Ok(())
 //! # }
 //! ```
+//!
+//! A scheme is any text of the right shape, so a provider written in another crate brings a
+//! scheme of its own, and an address of that scheme is read as any other is.
 //!
 //! Every failure is an [`Error`], whose [`ErrorKind`] says what the caller can do about it.
 

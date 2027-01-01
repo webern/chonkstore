@@ -6,8 +6,8 @@
 //! asking in the way the service wants, and says what the status of each answer means.
 //!
 //! [`GoogleCloudStorage`](crate::GoogleCloudStorage) is the provider of this crate. Another
-//! service is added by implementing [`Provider`] for it and giving it a
-//! [`Scheme`](crate::Scheme).
+//! service is added by implementing [`Provider`] for it, in this crate or in another, with a
+//! [`Scheme`](crate::Scheme) of its own that [`Provider::scheme`] gives.
 
 use std::path::PathBuf;
 
@@ -129,8 +129,12 @@ pub struct Listed {
 /// One service takes a token in a header, and another has each request signed with a key. The
 /// bucket does not know which.
 pub trait Provider {
-    /// The scheme of the addresses of this service, such as [`Scheme::Gs`]. A bucket refuses an
+    /// The scheme of the addresses of this service, such as [`Scheme::GS`]. A bucket refuses an
     /// address of another scheme.
+    ///
+    /// A provider chooses the text of its scheme, and makes it with [`Scheme::from_static`]. Two
+    /// providers of one program should not choose the same text, because a program chooses its
+    /// provider by the scheme of an address.
     fn scheme(&self) -> Scheme;
 
     /// Writes the request that asks the service for each of `operations` in `bucket`: its URL,

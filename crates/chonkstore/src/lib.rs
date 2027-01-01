@@ -21,9 +21,13 @@
 //!
 //! The bytes are behind the [`Store`] trait. [`BucketStore`] keeps them in a bucket of a cloud
 //! storage service, and [`LocalStore`] in a directory. [`open`] gives the store that the
-//! [`Settings`] of a repository name, reached the way the `chonkstore` command reaches it. A
-//! program with its own way to sign in or to send requests builds a [`BucketStore`] from the
-//! provider and the transport it brings, which are traits of the [`storage`] crate.
+//! [`Settings`] of a repository name, reached the way the `chonkstore` command reaches it.
+//!
+//! What reaches a bucket is chosen by the scheme of its address, such as `gs://`. An [`Opener`]
+//! builds the store for one scheme, and a program that has a storage service of its own, or its
+//! own way to sign in or to send requests, gives [`Openers`] an opener for it. The opener builds
+//! a [`BucketStore`] from the provider and the transport it brings, which are traits of the
+//! [`storage`] crate.
 //!
 //! On top of the store:
 //!
@@ -122,7 +126,7 @@ mod tree;
 /// [`Transport`](storage::Transport) and [`TokenSource`](storage::TokenSource) traits that a
 /// [`BucketStore`] is built from, and the ones it has.
 pub use chonkstore_storage as storage;
-pub use chonkstore_storage::{BucketAddress, Crc32c, Crc32cHasher};
+pub use chonkstore_storage::{BucketAddress, Crc32c, Crc32cHasher, Scheme};
 
 pub use cache::{ListingCache, Wanted};
 
@@ -139,8 +143,9 @@ pub use model::{
 };
 pub use repo::{LockFiles, repo_root};
 pub use store::{
-    Advice, BucketStore, Checked, Download, LocalStore, SETTINGS_FILE, STORE_ENV, Settings, Store,
-    StoreAddress, Stored, TransferError, Upload, Uploaded, open, open_address, place_all,
+    Advice, BucketStore, Checked, Download, GcloudOpener, LocalStore, Opener, Openers,
+    SETTINGS_FILE, STORE_ENV, Settings, Store, StoreAddress, Stored, TransferError, Upload,
+    Uploaded, open, open_address, place_all,
 };
 pub use survey::{Seen, Survey, Workspace, queries};
 pub use tree::{
