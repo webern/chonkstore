@@ -405,7 +405,7 @@ impl<P: Provider, X: Transport> Objects for Bucket<P, X> {
 /// # Errors
 ///
 /// When the service asked for a checksum and `request` does not carry that one.
-fn carried(asked: UploadCheck, request: &Upload) -> Result<Option<Digest>> {
+pub(crate) fn carried(asked: UploadCheck, request: &Upload) -> Result<Option<Digest>> {
     let Some(algorithm) = asked.algorithm() else {
         return Ok(None);
     };

@@ -46,6 +46,25 @@
 //! not one HTTP request each implements the trait itself, without a [`Provider`] or a
 //! [`Transport`].
 //!
+//! [`Local`] is such an [`Objects`], and it is for tests. It keeps a bucket in a directory of
+//! this machine, at an address that starts with `local://`, and does not need a network or a
+//! sign-in. It verifies the checksum of each upload and lists in pages, as a storage service does, so a
+//! program that is written against [`Objects`] is tested against it in a temp directory:
+//!
+//! ```
+//! use chonkstore_storage::{BucketAddress, Local, Objects, PageRequest};
+//!
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let dir = tempfile::tempdir()?;
+//! let address = BucketAddress::parse("local://example-bucket/tmp/run-1").ok_or("not a bucket")??;
+//! let bucket = Local::new(address, dir.path())?;
+//! let everything = PageRequest { prefix: String::new(), after: None };
+//! let pages = bucket.list_pages(&[everything])?;
+//! assert!(matches!(pages.as_slice(), [Ok(page)] if page.objects.is_empty()));
+//! # Ok(())
+//! # }
+//! ```
+//!
 //! A scheme is any text of the right shape, so a provider written in another crate brings a
 //! scheme of its own, and an address of that scheme is read as any other is. What follows the
 //! scheme, the [`BucketLocation`], is checked by the provider, so each service has its own rules
@@ -62,6 +81,7 @@ mod check;
 mod crc32c;
 mod error;
 mod google;
+mod local;
 mod name;
 mod objects;
 mod provider;
@@ -76,6 +96,7 @@ pub use self::error::{Error, ErrorKind, Location, Result};
 pub use self::google::{BucketName, Gcloud, GoogleCloudStorage};
 #[cfg(feature = "https")]
 pub use self::google::{ClientId, Keep, SignIn, SignInRequest};
+pub use self::local::Local;
 pub use self::name::{InvalidName, ObjectName};
 pub use self::objects::Objects;
 pub use self::provider::{Listed, Operation, Page, PageToken, Provider, Uploaded};

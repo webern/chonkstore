@@ -19,8 +19,9 @@ use crate::name::InvalidName;
 /// [`Provider::scheme`](crate::Provider::scheme), and a [`Bucket`](crate::Bucket) refuses an
 /// address whose scheme is not that of its provider.
 ///
-/// [`Scheme::GS`] is the scheme of the provider this crate has. A provider written in another
-/// crate makes its own, which the compiler checks when it is a constant:
+/// [`Scheme::GS`] is the scheme of the provider this crate has, and [`Scheme::LOCAL`] that of
+/// the bucket it keeps in a directory for tests. A provider written in another crate makes its
+/// own, which the compiler checks when it is a constant:
 ///
 /// ```
 /// use chonkstore_storage::Scheme;
@@ -37,6 +38,9 @@ impl Scheme {
     /// `gs`: Google Cloud Storage, which [`GoogleCloudStorage`](crate::GoogleCloudStorage)
     /// speaks to.
     pub const GS: Self = Self(Cow::Borrowed("gs"));
+
+    /// `local`: a bucket kept in a directory of this machine, which [`Local`](crate::Local) is.
+    pub const LOCAL: Self = Self(Cow::Borrowed("local"));
 
     /// Checks that `text` is a scheme, as the type describes one. This is for text that is read
     /// when the program runs, such as the start of an address.
