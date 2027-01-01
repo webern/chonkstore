@@ -8,8 +8,10 @@ resolver = "3"
 # scripts/bump-version.sh writes it.
 version = "0.0.0"
 edition = "2024"
-# The minor version of the toolchain in rust-toolchain.toml.
-rust-version = "1.100"
+# The oldest Rust the crates build on, which `make check-msrv` shows. It is a promise to whoever
+# depends on them, so it does not follow the toolchain in rust-toolchain.toml: it moves only when
+# the code needs something newer. 1.89 is where locking a file became stable.
+rust-version = "1.89"
 license = "MIT"
 repository = "https://github.com/webern/chonkstore"
 

@@ -121,7 +121,7 @@ fn ask_tokeninfo(secret: &str) -> Result<String, Traced> {
 }
 
 /// The longest a token from Google lasts.
-const LONGEST: Duration = Duration::from_hours(1);
+const LONGEST: Duration = Duration::from_secs(60 * 60);
 
 /// How long a token has left, from the answer `json` of tokeninfo, as in `"expires_in": "2637"`.
 /// tokeninfo writes the number as a string; a bare number is read too. `None` when the answer does

@@ -72,7 +72,7 @@ impl<T: TokenSource + ?Sized> TokenSource for Box<T> {
 
 /// How long before a token expires it is replaced, and also how long a token is reused when its
 /// expiry is not known.
-pub(crate) const MARGIN: Duration = Duration::from_mins(5);
+pub(crate) const MARGIN: Duration = Duration::from_secs(5 * 60);
 
 /// The token from a [`TokenSource`], kept in memory and reused until [`MARGIN`] before it expires,
 /// or until the service refuses it or [`TokenSource::changes`] changes.

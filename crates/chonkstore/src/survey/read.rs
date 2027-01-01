@@ -56,7 +56,10 @@ impl Read {
                 "the `cut` of {chonk} has changed since it was published, so its files are grouped \
                  into other cut points ({}{}). Publish all of it at once, with `{} publish \
                  {chonk}`",
-                read.regrouped.first().map_or_default(String::as_str),
+                read.regrouped
+                    .first()
+                    .map(String::as_str)
+                    .unwrap_or_default(),
                 if read.regrouped.len() > 1 {
                     ", …"
                 } else {

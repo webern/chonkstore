@@ -226,7 +226,8 @@ pub(crate) fn temp_path(destination: &Path, suffix: &str) -> PathBuf {
     let count = COUNT.fetch_add(1, Ordering::Relaxed);
     let name = destination
         .file_name()
-        .map_or_default(|name| name.to_string_lossy().into_owned());
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
     destination.with_file_name(format!(".{name}.{}-{count}{suffix}", process::id()))
 }
 

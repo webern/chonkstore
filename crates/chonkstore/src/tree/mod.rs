@@ -408,7 +408,7 @@ mod test {
             second.as_ref().map(crate::Error::kind),
             Some(ErrorKind::Unavailable)
         );
-        let message = second.map_or_default(|error| error.to_string());
+        let message = second.map(|error| error.to_string()).unwrap_or_default();
         let holder = format!("process {}", std::process::id());
         assert!(message.contains(&holder), "{message}");
         drop(held);

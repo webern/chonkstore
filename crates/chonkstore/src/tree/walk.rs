@@ -253,7 +253,7 @@ mod test {
         fs::write(dir.path().join("real"), b"x")?;
         std::os::unix::fs::symlink("real", dir.path().join("link"))?;
         let error = walk(dir.path(), &BTreeSet::new(), &Names::default()).err();
-        let message = error.map_or_default(|error| error.to_string());
+        let message = error.map(|error| error.to_string()).unwrap_or_default();
         assert!(message.contains("link is a symbolic link"), "{message}");
 
         let dir = tempfile::tempdir()?;
