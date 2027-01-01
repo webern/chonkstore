@@ -157,19 +157,10 @@ impl LocalIndex {
     /// an index, and with [`ErrorKind::Unavailable`](crate::ErrorKind::Unavailable) if it is there
     /// and cannot be read.
     pub fn load(path: &Path) -> Result<Self> {
-        let bytes = match fs::read(path) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
-            Err(e) => {
-                return Err(error!(
-                    Unavailable,
-                    source = e,
-                    "reading {}",
-                    path.display()
-                ));
-            }
-        };
-        Self::parse(&bytes).in_context(|| format!("reading {}", path.display()))
+        match read(path)? {
+            Some(bytes) => Self::parse(&bytes).in_context(|| format!("reading {}", path.display())),
+            None => Ok(Self::default()),
+        }
     }
 
     /// Writes the index to `path` through a temp file beside it, so that an interruption leaves
@@ -191,6 +182,42 @@ impl LocalIndex {
             self.bases.contains_key(cut_point) || others.contains(&cut_point)
         })
     }
+}
+
+/// The bytes of the index file at `path`, or `None` when there is no file there.
+pub(super) fn read(path: &Path) -> Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(error!(
+            Unavailable,
+            source = e,
+            "reading {}",
+            path.display()
+        )),
+    }
+}
+
+/// The first line of an index as this program writes it, without its newline. It names the
+/// format, so a file that starts with another line is in a format this program does not read.
+pub(super) fn header() -> &'static str {
+    HEADER.trim_end()
+}
+
+/// Whether `bytes` start with the first line of an index as this program writes it. Bytes that do
+/// not are no index of this format, and bytes that do are an index or a damaged one.
+pub(super) fn has_header(bytes: &[u8]) -> bool {
+    bytes.starts_with(HEADER.as_bytes())
+}
+
+/// The first line of `bytes` for a message, cut to its first 80 characters so that a file that is
+/// not text does not fill the screen.
+pub(super) fn first_line(bytes: &[u8]) -> String {
+    let line = bytes
+        .split(|byte| *byte == b'\n')
+        .next()
+        .unwrap_or_default();
+    String::from_utf8_lossy(line).chars().take(80).collect()
 }
 
 /// Reads what follows `file ` on a file line: the hash, the size, the modification time and the

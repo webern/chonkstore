@@ -96,6 +96,11 @@ They edit, add and delete files under `.chonks/` as ordinary files, and publish 
 After a pull moves a lock file, `status` and `publish` stop and ask for a fetch of the cut points
 that moved, so a publish does not undo the change of someone else.
 
+What was fetched into a chonk is recorded in its local index, `.chonks/.chonkstore/<chonk>.index`.
+A command that finds that file in a format it does not read, as another version of chonkstore can
+leave it, stops and names it. Delete the file and fetch again: the fetch hashes the files that are
+there and downloads only the ones that are missing.
+
 | Command   | What it does                                                         |
 |-----------|----------------------------------------------------------------------|
 | `ls`      | lists the store by real path, with sizes and file counts             |

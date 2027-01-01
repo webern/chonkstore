@@ -16,7 +16,7 @@ pub(crate) use temp::write_atomically;
 pub(crate) use walk::scan;
 pub use walk::{Found, Walked, walk};
 
-use crate::error::{Result, error};
+use crate::error::{Error, InContext, Result, error};
 use crate::model::{ChonkName, ChonkPath, ListedFile, Locations, Names, hash_files};
 
 /// The chonk tree of one worktree.
@@ -170,11 +170,44 @@ impl ChonkTree {
 
     /// The local index of `chonk`, or an empty one when it does not have one yet.
     ///
+    /// An index file whose first line is not the one this program writes is in another format,
+    /// which a program of another version writes. It is not read and not replaced, because it is
+    /// the only record of what was fetched: without it a publish cannot tell a chonk tree that is
+    /// older than the lock lines from one a person edited. The error says how to make a new one.
+    ///
     /// # Errors
     ///
-    /// Fails as [`LocalIndex::load`] does.
+    /// Fails with [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput) if the file is in
+    /// another format, with a message that names the file to delete and the fetch to run after,
+    /// or if it is in this format and is damaged, with a message that names the line. Fails with
+    /// [`ErrorKind::Unavailable`](crate::ErrorKind::Unavailable) if the file is there and cannot
+    /// be read.
     pub fn load_index(&self, chonk: &ChonkName) -> Result<LocalIndex> {
-        LocalIndex::load(&self.index_path(chonk))
+        let path = self.index_path(chonk);
+        let Some(bytes) = index::read(&path)? else {
+            return Ok(LocalIndex::default());
+        };
+        if !index::has_header(&bytes) {
+            return Err(self.other_format(chonk, &bytes));
+        }
+        LocalIndex::parse(&bytes).in_context(|| format!("reading {}", path.display()))
+    }
+
+    /// The error for the index file of `chonk` when its `bytes` do not start with the first line
+    /// this program writes. It tells a person to delete the file and fetch again.
+    fn other_format(&self, chonk: &ChonkName, bytes: &[u8]) -> Error {
+        let shown = self.index_shown(chonk);
+        error!(
+            InvalidInput,
+            "{shown} is not in the format this program reads: its first line is {:?}, and not \
+             {:?}. A program of another version may have fetched here. Delete {shown}, then fetch \
+             again what was fetched of the chonk, as `{} fetch {chonk}` does for all of it. The \
+             fetch hashes the files that are here, downloads only the ones that are missing, and \
+             leaves alone a file that differs from the lock file",
+            index::first_line(bytes),
+            index::header(),
+            self.names.command()
+        )
     }
 
     /// Writes the local index of `chonk`.
