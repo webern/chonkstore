@@ -1,6 +1,10 @@
-# The one toolchain every build uses, on every machine and in CI. rustup installs what this names on
-# first use. To move to a newer Rust, change the channel. rust-version in
-# Cargo.toml is the oldest Rust the crates build on, and stays where it is.
+# The Rust that we build with: the same compiler, clippy and rustfmt for every person who works in
+# this checkout and for CI. rustup reads this file and installs what it names on first use.
+#
+# It is not the oldest Rust the crates support. That is rust-version in Cargo.toml, which is lower
+# and is a promise to the people who use the crates. This file is ours alone: it is not published
+# and does not affect them. So moving to a newer Rust here is a change to the channel and nothing
+# else, and rust-version stays where it is.
 [toolchain]
 channel = "1.100.0"
 components = ["rustfmt", "clippy"]

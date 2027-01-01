@@ -8,9 +8,18 @@ resolver = "3"
 # scripts/bump-version.sh writes it.
 version = "0.0.0"
 edition = "2024"
-# The oldest Rust the crates build on, which `make check-msrv` shows. It is a promise to whoever
-# depends on them, so it does not follow the toolchain in rust-toolchain.toml: it moves only when
-# the code needs something newer. 1.89 is where locking a file became stable.
+# There are two Rust versions in this repository, and they are not the same thing.
+#
+# This one is the oldest Rust that anyone may build these crates with. It is published with the
+# crates, and cargo refuses to build them with an older compiler. It is a promise to the people who
+# use the crates, so it stays as low as the code allows, and rises only when the code needs
+# something newer. Cargo does not check that the promise is true. `make check-msrv` does, by
+# building with exactly this version.
+#
+# The other is the channel in rust-toolchain.toml, which is the Rust that we build with. It is
+# newer, it moves often, and nobody who uses the crates ever sees it.
+#
+# 1.89 is what it is because locking a file became stable there.
 rust-version = "1.89"
 license = "MIT"
 repository = "https://github.com/webern/chonkstore"
