@@ -8,13 +8,15 @@ use std::fmt;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
-use chonkstore_storage::{Crc32c, Crc32cHasher};
+use chonkstore_storage::{Digest, UploadCheck};
 
 use super::{BATCH, Progress, count};
 use crate::error::{InContext, Result, error};
-use crate::model::{ChonkName, ChonkPath, Key, Kind, Listing, Sha256Hash, hash_reader};
+use crate::model::{
+    Checksum, ChonkName, ChonkPath, Key, Kind, Listing, Sha256Hash, hash_reader_with,
+};
 use crate::repo::git;
-use crate::store::{Store, Upload};
+use crate::store::{Store, Upload, UploadChecker};
 use crate::survey::{Survey, Workspace, queries};
 use crate::tree::{ChonkTree, write_atomically};
 
@@ -218,6 +220,7 @@ impl ObjectUploads {
         let present = store
             .exists(&keys)
             .in_context(|| "asking the store which objects it has")?;
+        let asked = store.upload_check();
         let mut uploads = Self::default();
         for (hash, (survey, path)) in &sources {
             let key = Key {
@@ -232,16 +235,16 @@ impl ObjectUploads {
                 .disk
                 .get(*path)
                 .ok_or_else(|| error!(Bug, "{shown} was not found"))?;
-            let crc32c = match seen.crc32c {
-                Some(crc32c) => crc32c,
-                None => crc32c_of(&seen.file, key.hash, &shown)?,
+            let check = match &seen.check {
+                Some(check) => Some(check.clone()),
+                None => check_of(asked, &seen.file, key.hash, &shown)?,
             };
             uploads.bytes += seen.entry.size;
             uploads.shown.push(shown);
             uploads.requests.push(Upload {
                 key,
                 source: seen.file.clone(),
-                crc32c,
+                check,
             });
         }
         Ok(uploads)
@@ -296,12 +299,25 @@ fn upload_objects(
     ))
 }
 
-/// The CRC-32C of the file at `disk`, which the local index said has the sha256 `hash`. It is read
-/// again only for this, and refused if it is not what the index said. `shown` is the file as a
-/// message shows it.
-fn crc32c_of(disk: &Path, hash: Sha256Hash, shown: &str) -> Result<Crc32c> {
+/// The check that a store which asked for `asked` verifies an upload of the file at `disk`
+/// against. The survey did not read the file, because the local index said it has the sha256
+/// `hash`. `shown` is the file as a message shows it.
+///
+/// A store that does not verify a checksum, or verifies the sha256, has its answer without a
+/// read. For any other the file is read, only for this, and refused if it is not what the index
+/// said.
+fn check_of(
+    asked: UploadCheck,
+    disk: &Path,
+    hash: Sha256Hash,
+    shown: &str,
+) -> Result<Option<Digest>> {
+    let checker = UploadChecker::new(asked);
+    if !checker.reads() {
+        return Ok(checker.finish(&hash));
+    }
     let entry = File::open(disk)
-        .and_then(hash_reader::<Crc32cHasher>)
+        .and_then(|file| hash_reader_with(file, checker))
         .map_err(|e| error!(Unavailable, source = e, "reading {shown}"))?;
     if entry.hash != hash {
         return Err(error!(
@@ -345,6 +361,7 @@ fn send_listings(
     store: &dyn Store,
     written: &mut Vec<PathBuf>,
 ) -> Result<()> {
+    let asked = store.upload_check();
     let mut requests = Vec::new();
     for (hash, listing) in listings {
         let bytes = listing.to_bytes();
@@ -358,7 +375,7 @@ fn send_listings(
                 hash: *hash,
             },
             source,
-            crc32c: Crc32c::of_bytes(&bytes),
+            check: UploadChecker::of_bytes(asked, &bytes, hash),
         });
     }
     let outcomes = store.upload(&requests).in_context(|| {

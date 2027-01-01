@@ -8,7 +8,7 @@ use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::address::BucketAddress;
-use crate::crc32c::Crc32c;
+use crate::check::{Digest, UploadCheck};
 use crate::error::{Error, ErrorKind, Result, error};
 use crate::name::ObjectName;
 use crate::provider::{Listed, Operation, Page, PageToken, Provider, Uploaded};
@@ -38,9 +38,13 @@ pub struct Upload {
     pub name: ObjectName,
     /// The file whose bytes are stored.
     pub source: PathBuf,
-    /// The CRC-32C of the bytes the caller means to store. The bucket refuses an upload whose
-    /// bytes do not have it, so a file that changed after the caller read it is not stored.
-    pub crc32c: Crc32c,
+    /// The checksum of the bytes the caller means to store, by the algorithm that
+    /// [`Bucket::upload_check`] asks for. The storage service refuses an upload whose bytes do
+    /// not have it, so a file that changed after the caller read it is not stored.
+    ///
+    /// It is `None` for a bucket that asks for [`UploadCheck::Unverified`]. A bucket that asks
+    /// for a checksum refuses an upload that does not carry that one, and does not send it.
+    pub check: Option<Digest>,
 }
 
 /// A request for one page of the names in the bucket that start with `prefix`.
@@ -111,6 +115,12 @@ impl<P: Provider, X: Transport> Bucket<P, X> {
         &self.address
     }
 
+    /// Which checksum an [`Upload`] to this bucket has to carry, which is what its provider says
+    /// the storage service verifies.
+    pub fn upload_check(&self) -> UploadCheck {
+        self.provider.upload_check()
+    }
+
     /// Whether the bucket has each of `names`. One outcome per name, in order.
     ///
     /// # Errors
@@ -168,22 +178,38 @@ impl<P: Provider, X: Transport> Bucket<P, X> {
 
     /// Adds each source file to the bucket as its object. One outcome per request, in order.
     ///
+    /// An upload that does not carry the checksum [`Bucket::upload_check`] asks for is not sent,
+    /// and its outcome is an error, so that bytes the service cannot verify are not stored.
+    ///
     /// # Errors
     ///
     /// When the batch could not be sent, as the type describes.
     pub fn upload(&self, requests: &[Upload]) -> Result<Vec<Result<Uploaded>>> {
-        let operations: Vec<Operation> = requests
+        let asked = self.provider.upload_check();
+        let prepared: Vec<Result<Operation>> = requests
             .iter()
-            .map(|request| Operation::Upload {
-                name: self.full_name(&request.name),
-                from: request.source.clone(),
-                crc32c: request.crc32c,
+            .map(|request| {
+                Ok(Operation::Upload {
+                    name: self.full_name(&request.name),
+                    from: request.source.clone(),
+                    check: carried(asked, request)?,
+                })
             })
             .collect();
-        Ok(self
-            .exchange(&operations)?
+        let operations: Vec<Operation> = prepared
+            .iter()
+            .filter_map(|operation| operation.as_ref().ok().cloned())
+            .collect();
+        let mut answers = self.exchange(&operations)?.into_iter();
+        Ok(prepared
             .into_iter()
-            .map(|answer| self.provider.uploaded(answer?))
+            .map(|operation| {
+                operation?;
+                let answer = answers
+                    .next()
+                    .ok_or_else(|| error!(Failed, "the upload was not answered"))?;
+                self.provider.uploaded(answer?)
+            })
             .collect())
     }
 
@@ -341,6 +367,27 @@ impl<P: Provider, X: Transport> Bucket<P, X> {
             ))
         });
         Ok(answers)
+    }
+}
+
+/// The checksum that the upload `request` gives the storage service, which asked for `asked`:
+/// the one `request` carries, or `None` for a service that does not verify.
+///
+/// # Errors
+///
+/// When the service asked for a checksum and `request` does not carry that one.
+fn carried(asked: UploadCheck, request: &Upload) -> Result<Option<Digest>> {
+    let Some(algorithm) = asked.algorithm() else {
+        return Ok(None);
+    };
+    match &request.check {
+        Some(digest) if digest.algorithm() == algorithm => Ok(Some(digest.clone())),
+        _ => Err(error!(
+            Failed,
+            "the upload of {} does not carry the {algorithm} of its bytes, which the storage \
+             service checks an upload against",
+            request.name
+        )),
     }
 }
 

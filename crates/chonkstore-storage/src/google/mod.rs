@@ -17,6 +17,7 @@ pub use self::gcloud::Gcloud;
 pub use self::sign_in::{ClientId, Keep, SignIn, SignInRequest};
 use self::xml::{list_url, object_url, parse_page};
 use crate::address::{BucketLocation, Scheme};
+use crate::check::{Algorithm, Digest, UploadCheck};
 use crate::error::{Error, ErrorKind, Result, error};
 use crate::provider::{Operation, Page, Provider, Uploaded};
 use crate::token::{TokenSource, Tokens};
@@ -59,10 +60,14 @@ impl<T: TokenSource> Provider for GoogleCloudStorage<T> {
 
     fn requests(&self, bucket: &BucketName, operations: &[Operation]) -> Result<Vec<Request>> {
         let token = self.tokens.current()?;
-        Ok(operations
+        operations
             .iter()
             .map(|operation| request(bucket, operation, &token))
-            .collect())
+            .collect()
+    }
+
+    fn upload_check(&self) -> UploadCheck {
+        UploadCheck::Computed(Algorithm::CRC32C)
     }
 
     fn unauthorized(&self, status: u16) -> bool {
@@ -113,7 +118,11 @@ impl<T: TokenSource> Provider for GoogleCloudStorage<T> {
 
 /// The request that asks Cloud Storage for `operation` in `bucket`, as whoever `token` belongs
 /// to.
-fn request(bucket: &BucketName, operation: &Operation, token: &str) -> Request {
+///
+/// # Errors
+///
+/// When `operation` is an upload that does not carry the CRC-32C of its bytes.
+fn request(bucket: &BucketName, operation: &Operation, token: &str) -> Result<Request> {
     let mut headers = vec![Header {
         name: "Authorization",
         value: format!("Bearer {token}"),
@@ -123,17 +132,8 @@ fn request(bucket: &BucketName, operation: &Operation, token: &str) -> Request {
         Operation::Download { name, into } => {
             (object_url(bucket, name), Action::Get { into: into.clone() })
         }
-        Operation::Upload { name, from, crc32c } => {
-            // Cloud Storage stores the bytes only when the object does not have a generation
-            // yet, which is to say when it does not exist.
-            headers.push(Header {
-                name: "x-goog-if-generation-match",
-                value: "0".to_owned(),
-            });
-            headers.push(Header {
-                name: "x-goog-hash",
-                value: format!("crc32c={}", crc32c.to_base64()),
-            });
+        Operation::Upload { name, from, check } => {
+            headers.extend(upload_headers(check.as_ref())?);
             (object_url(bucket, name), Action::Put { from: from.clone() })
         }
         Operation::List {
@@ -145,11 +145,40 @@ fn request(bucket: &BucketName, operation: &Operation, token: &str) -> Request {
             Action::Get { into: into.clone() },
         ),
     };
-    Request {
+    Ok(Request {
         url,
         headers,
         action,
-    }
+    })
+}
+
+/// The headers that make a `PUT` an upload that does not overwrite, of bytes that have the
+/// CRC-32C `check`.
+///
+/// # Errors
+///
+/// When `check` is not a CRC-32C, which is the checksum [`GoogleCloudStorage`] asks for.
+fn upload_headers(check: Option<&Digest>) -> Result<[Header; 2]> {
+    let crc32c = check
+        .filter(|digest| digest.algorithm() == Algorithm::CRC32C.name())
+        .ok_or_else(|| {
+            error!(
+                Failed,
+                "an upload to Cloud Storage has to carry the CRC-32C of its bytes"
+            )
+        })?;
+    Ok([
+        // Cloud Storage stores the bytes only when the object does not have a generation yet,
+        // which is to say when it does not exist.
+        Header {
+            name: "x-goog-if-generation-match",
+            value: "0".to_owned(),
+        },
+        Header {
+            name: "x-goog-hash",
+            value: format!("crc32c={}", crc32c.to_base64()),
+        },
+    ])
 }
 
 /// The error for a status that is not one the operation succeeds with.

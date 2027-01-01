@@ -283,7 +283,6 @@ mod test {
     use std::path::PathBuf;
 
     use anyhow::{Context, Result};
-    use chonkstore_storage::Crc32c;
 
     use super::{ListingCache, Wanted, cache_home};
     use crate::ErrorKind;
@@ -327,11 +326,10 @@ mod test {
             kind: Kind::Listing,
             hash,
         };
-        let crc32c = Crc32c::of_bytes(&listing.to_bytes());
         store.upload(&[Upload {
             key,
             source,
-            crc32c,
+            check: None,
         }])?;
         let wanted = |hash| Wanted {
             hash,

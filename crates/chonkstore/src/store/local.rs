@@ -26,7 +26,8 @@ use crate::model::{
 /// parent of the store, any of which may have just been made. So after a crash a real name holds
 /// checked bytes or is not there, and once a batch has succeeded its objects stay.
 ///
-/// The CRC-32C of an upload is not checked here: the sha256 is, which is stronger.
+/// The store does not ask an upload for a checksum. It hashes the bytes it is given, and keeps
+/// them only when their sha256 is the one that names them.
 #[derive(Clone, Debug)]
 pub struct LocalStore {
     root: PathBuf,
@@ -442,7 +443,6 @@ mod test {
     use std::path::Path;
 
     use anyhow::{Context, Result, bail};
-    use chonkstore_storage::Crc32c;
 
     use super::LocalStore;
     use crate::model::{Key, Kind, Prefix, Sha256Hash, shared_temp_path};
@@ -459,7 +459,7 @@ mod test {
         let request = Upload {
             key,
             source: source.to_owned(),
-            crc32c: Crc32c::of_bytes(&fs::read(source)?),
+            check: None,
         };
         match store.upload(&[request])?.pop() {
             Some(Ok(uploaded)) => Ok(uploaded),
@@ -559,11 +559,10 @@ mod test {
         let source = dir.path().join("liar");
         fs::write(&source, b"not hello")?;
         let key = object(b"hello\n");
-        let crc32c = Crc32c::of_bytes(b"not hello");
         let outcome = store.upload(&[Upload {
             key,
             source,
-            crc32c,
+            check: None,
         }])?;
         assert!(matches!(
             outcome.as_slice(),
@@ -585,17 +584,17 @@ mod test {
             Upload {
                 key: object(b"good"),
                 source: good.clone(),
-                crc32c: Crc32c::of_bytes(b"good"),
+                check: None,
             },
             Upload {
                 key: object(b"missing"),
                 source: dir.path().join("missing"),
-                crc32c: Crc32c::of_bytes(b"missing"),
+                check: None,
             },
             Upload {
                 key: object(b"good"),
                 source: good,
-                crc32c: Crc32c::of_bytes(b"good"),
+                check: None,
             },
         ];
         let outcomes = store.upload(&requests)?;

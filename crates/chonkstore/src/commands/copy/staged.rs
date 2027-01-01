@@ -3,12 +3,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use chonkstore_storage::Crc32cHasher;
+use chonkstore_storage::Digest;
 
 use super::Target;
 use crate::error::{InContext, Result, error};
-use crate::model::{Key, hash_files, shared_temp_path};
-use crate::store::{Download, Store, Stored, TransferError, Upload, Uploaded};
+use crate::model::{FileEntry, Key, hash_files_with, shared_temp_path};
+use crate::store::{Download, Store, Stored, TransferError, Upload, UploadChecker, Uploaded};
 
 /// A store being copied into through a staging directory.
 ///
@@ -17,9 +17,9 @@ use crate::store::{Download, Store, Stored, TransferError, Upload, Uploaded};
 /// removed, so the directory holds one batch at most.
 ///
 /// The bytes are checked twice. A download is placed only when its bytes have the size and the
-/// sha256 that name it. The staged file is then read again for the CRC-32C its upload carries,
-/// and the sha256 of that read must be the same, so the checksum is of the bytes that were
-/// checked.
+/// sha256 that name it. The staged file is then read again for the checksum the destination
+/// verifies an upload against, and the sha256 of that read must be the same, so the checksum is
+/// of the bytes that were checked.
 pub(super) struct Staged<'a> {
     destination: &'a dyn Store,
     staging: &'a Path,
@@ -91,7 +91,8 @@ impl<'a> Staged<'a> {
         }
         let mut uploads = Vec::new();
         let mut sent = Vec::new();
-        let hashed = hash_files::<Crc32cHasher>(&arrived);
+        let asked = self.destination.upload_check();
+        let hashed = hash_files_with(&arrived, || UploadChecker::new(asked));
         for ((place, path), entry) in places.into_iter().zip(arrived).zip(hashed) {
             let upload = batch
                 .get(place)
@@ -146,11 +147,11 @@ impl Target for Staged<'_> {
 }
 
 /// The upload of the staged file at `path` as `key`. `entry` is what reading the file gave: its
-/// sha256, which must be the one `key` names, and the CRC-32C the upload carries.
+/// sha256, which must be the one `key` names, and the check the upload carries.
 fn upload_of(
     key: Key,
     path: PathBuf,
-    entry: std::io::Result<crate::model::FileEntry<chonkstore_storage::Crc32c>>,
+    entry: std::io::Result<FileEntry<Option<Digest>>>,
 ) -> Result<Upload, TransferError> {
     let entry = entry?;
     if entry.hash != key.hash {
@@ -159,7 +160,7 @@ fn upload_of(
     Ok(Upload {
         key,
         source: path,
-        crc32c: entry.checksum,
+        check: entry.checksum,
     })
 }
 

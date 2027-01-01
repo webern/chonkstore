@@ -13,6 +13,12 @@ prefix. Each request of a batch is answered on its own, in the order asked.
 It adds and never overwrites or deletes. An upload of a name the bucket has already is answered
 `AlreadyPresent`, and the object stays as it was.
 
+An upload carries a checksum of the bytes its caller read, and the storage service refuses bytes
+that do not have it. So a file that changed after its caller hashed it, or bytes damaged on the
+way, are not stored. Services verify different checksums, so the bucket says which one its service
+takes, as an `UploadCheck`, and the caller computes that one while it reads the file.
+`Algorithm::CRC32C` is the one this crate computes.
+
 Object names are the caller's business. chonkstore names objects by the sha256 of their bytes, and
 that naming is in the `chonkstore` crate. Another caller keeps its objects under a prefix of its
 own.
@@ -62,8 +68,12 @@ does not change.
   when the program is compiled. `Provider::place` checks what follows the scheme in an address by
   the rules of the service, and gives the type the provider writes its requests from, its
   `Provider::Place`. Its provider decides how requests are authorized, so a service that signs each
-  request with a key fits as well as one that takes a token. `src/google/` is the one to read
-  first.
+  request with a key fits as well as one that takes a token. `Provider::upload_check` says which
+  checksum the service verifies an upload against: `UploadCheck::Sha256`, an `Algorithm` such as
+  `Algorithm::CRC32C`, or `UploadCheck::Unverified` for a service that does not verify one. A
+  checksum this crate does not compute is an `Algorithm` the provider makes from a `CheckHasher`
+  of its own, which can be in the crate of the provider with the hash library it needs.
+  `src/google/` is the one to read first.
 - A way to sign in: implement `TokenSource`, which gives an access token and says how long it has
   left. The provider keeps the token and asks for a new one when it is about to expire or the
   service refuses it. `Gcloud` is the short example, and `SignIn` the long one.

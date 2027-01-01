@@ -7,7 +7,7 @@ use std::sync::Barrier;
 use std::thread;
 
 use anyhow::{Context, Result, bail};
-use chonkstore_storage::Crc32c;
+use chonkstore_storage::{Digest, UploadCheck};
 
 use super::publish;
 use crate::cache::{ListingCache, Wanted};
@@ -17,7 +17,7 @@ use crate::model::DEFAULT_TEMP_SUFFIX as TEMP_SUFFIX;
 use crate::model::{ChonkName, CutPoint, Key, Kind, Prefix, Sha256Hash};
 use crate::store::{Checked, Download, LocalStore, Store, Stored, TransferError, Upload, Uploaded};
 use crate::survey::Workspace;
-use crate::tests::fixture::{Fixture, chain, commit_all, run_git};
+use crate::tests::fixture::{BYTE_SUM, Fixture, Verifying, chain, commit_all, run_git};
 
 const V1: [(&str, &[u8]); 5] = [
     ("work/meta.json", b"{}"),
@@ -539,7 +539,7 @@ fn copy_store_without(from: &Path, to: &LocalStore, without: Key) -> Result<()> 
         let source = from.join(key.to_string());
         let request = Upload {
             key,
-            crc32c: Crc32c::of_bytes(&fs::read(&source)?),
+            check: None,
             source,
         };
         if let Some(Err(error)) = to.upload(&[request])?.pop() {
@@ -554,8 +554,9 @@ fn copy_store_without(from: &Path, to: &LocalStore, without: Key) -> Result<()> 
 ///
 /// Here the second store has every object and listing the lock file names, but not the bytes of a
 /// file fetched from an older commit, which only the index records. Pointed at it, status says the
-/// index is from another store, and publish uploads those bytes, reading the file again for its
-/// CRC-32C. Pointed at an empty store, the publish stops at the listings.
+/// index is from another store, and publish uploads those bytes. That store verifies a checksum
+/// that has to be computed, so the file is read again for it. Pointed at an empty store, the
+/// publish stops at the listings.
 #[test]
 fn another_store_is_asked_what_it_has() -> Result<()> {
     let fixture = Fixture::new()?;
@@ -573,6 +574,7 @@ fn another_store_is_asked_what_it_has() -> Result<()> {
     // A copy of the store as the lock file has it now, without the old README.
     let other = LocalStore::new(fixture.beside("other-store"));
     copy_store_without(&fixture.store_dir, &other, old_readme)?;
+    let other = Verifying::new(other, UploadCheck::Computed(BYTE_SUM));
     let caches = fixture.beside("other-caches");
     let cache = ListingCache::new(&caches, &other);
     assert_ne!(cache.root(), fixture.cache.root());
@@ -593,6 +595,9 @@ fn another_store_is_asked_what_it_has() -> Result<()> {
     assert!(out.contains("upload 1 object, 5 B"), "{out}");
     publish_in(&workspace, None, false)?;
     assert!(other.exists(&[old_readme])?.contains(&old_readme));
+    // The sum of the bytes of "hello" is 532, which is 20 and then 2 times 256.
+    let sum = Digest::new("byte-sum", vec![20, 2, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(other.carried.borrow().first(), Some(&Some(sum)));
     assert_eq!(status_in(&workspace, None, false)?, "photos: no changes\n");
 
     let empty = LocalStore::new(fixture.beside("empty"));

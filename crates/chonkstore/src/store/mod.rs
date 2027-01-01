@@ -16,6 +16,7 @@
 //! itself, from the provider and the transport it brings.
 
 mod bucket;
+mod check;
 mod local;
 mod open;
 mod opener;
@@ -25,6 +26,8 @@ mod transfer;
 use std::collections::BTreeSet;
 
 pub use bucket::{Advice, BucketStore};
+pub use check::UploadChecker;
+use chonkstore_storage::UploadCheck;
 /// How an upload succeeded: the store did not have the key and now does, or it had the key
 /// already. The same name means the same bytes, so the second is success too, and the copy in
 /// the store was left alone.
@@ -91,7 +94,18 @@ pub trait Store {
     /// Fails when the whole batch failed, as the trait describes.
     fn download(&self, requests: &[Download]) -> Result<Vec<Result<Checked, TransferError>>>;
 
+    /// Which checksum the store verifies the bytes of an upload against, which each [`Upload`]
+    /// then carries. A caller computes it with an [`UploadChecker`] while it hashes the file.
+    ///
+    /// The default is [`UploadCheck::Unverified`], for a store that does not take a checksum, as
+    /// one that hashes the bytes itself before it keeps them.
+    fn upload_check(&self) -> UploadCheck {
+        UploadCheck::Unverified
+    }
+
     /// Copies each source file into the store. One outcome per request, in order.
+    ///
+    /// A store that verifies a checksum refuses an upload that does not carry it.
     ///
     /// # Errors
     ///

@@ -30,7 +30,9 @@ pub use cut::{CutPattern, CutPoint, Cuts};
 pub use day::Day;
 pub use description::Description;
 pub use files::FileSet;
-pub use hash::{Checksum, FileEntry, Sha256Hash, hash_files, hash_reader};
+pub use hash::{
+    Checksum, FileEntry, Sha256Hash, hash_files, hash_files_with, hash_reader, hash_reader_with,
+};
 pub use key::{Key, Kind, Prefix};
 pub use listing::{ListedFile, Listing};
 pub use locations::{DEFAULT_LOCK_DIR, DEFAULT_TREE_DIR, Locations};

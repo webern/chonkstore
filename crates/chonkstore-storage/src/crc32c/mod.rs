@@ -1,13 +1,12 @@
-//! CRC-32C, the checksum a bucket checks an upload against.
+//! CRC-32C, the checksum Google Cloud Storage checks an upload against.
 //!
-//! Every upload carries the CRC-32C of the bytes its caller means to store. The provider sends it
-//! in the way its service asks, and the service refuses the upload when the bytes it received do
-//! not match. So a file that changed after its caller read it, or bytes damaged on the way, are
-//! refused instead of stored. Google Cloud Storage takes it in an `x-goog-hash: crc32c=<base64>`
-//! header, and Amazon S3 has a header of the same kind.
+//! An upload to a service that verifies CRC-32C carries the CRC-32C of the bytes its caller means
+//! to store, as [`UploadCheck`](crate::UploadCheck) describes. Google Cloud Storage takes it in an
+//! `x-goog-hash: crc32c=<base64>` header, and Amazon S3 has a header of the same kind.
 //!
 //! A caller that reads a file to hash it some other way can compute the CRC-32C in the same pass,
-//! with [`Crc32cHasher`].
+//! with [`Crc32cHasher`], or with [`Algorithm::CRC32C`](crate::Algorithm::CRC32C) when it
+//! computes whichever checksum a provider asks for.
 
 use std::fmt;
 
@@ -98,6 +97,12 @@ impl Crc32c {
         let mut hasher = Crc32cHasher::default();
         hasher.update(bytes);
         hasher.finish()
+    }
+
+    /// The four bytes of the checksum, most significant first.
+    #[must_use]
+    pub fn to_be_bytes(self) -> [u8; 4] {
+        self.0.to_be_bytes()
     }
 
     /// The checksum as HTTP headers carry it: its four bytes, most significant first, in base64
