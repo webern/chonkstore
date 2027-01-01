@@ -45,7 +45,8 @@ chonkstore/
 - `commands/`: `ls`, `status`, `fetch`, `publish`, `drop`, `check` and `backup` as functions that
   return a report. They do not print.
 - `cli/` and `main.rs`: the command. Its arguments, its help texts and all printing are here, and
-  are not part of the library.
+  are not part of the library. They are built only with the cargo feature `cli`, which is on by
+  default, and `make check-library` checks that the library does not need it.
 
 `crates/chonkstore-storage/` has the `Provider`, `TokenSource` and `Transport` traits and the ones
 that implement them. Its README says how to add one.
