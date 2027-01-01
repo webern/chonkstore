@@ -168,3 +168,5 @@ let store = Openers::default().open(&repo_root()?, &locations)?;
 - `make help` lists the targets.
 - `make test-fast` runs the tests to use after every edit; `make test` adds the slow ones.
 - `make ci` is the gate CI runs.
+
+> Disclaimer: This is almost entirely LLM-written. I used to write code by hand, but here we are.
