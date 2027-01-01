@@ -106,6 +106,7 @@ name = "chonkstore"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "chonkstore-storage",
  "clap",
  "sha2",
  "tempfile",

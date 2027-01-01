@@ -52,6 +52,12 @@ pub enum ErrorKind {
     InvalidInput,
     /// The thing that was asked for does not exist.
     NotFound,
+    /// There is no sign-in the store accepts, and the person has to sign in before anything will
+    /// work. Retrying without a new sign-in will fail again.
+    SignInNeeded,
+    /// The store knows who is signed in and refuses them, because their account lacks the
+    /// permission. Signing in again as the same person does not help.
+    Denied,
     /// Something this crate depends on failed, such as the filesystem or the network. Retrying may
     /// succeed.
     Unavailable,
@@ -170,6 +176,8 @@ impl fmt::Display for ErrorKind {
         f.write_str(match self {
             Self::InvalidInput => "invalid input",
             Self::NotFound => "not found",
+            Self::SignInNeeded => "sign-in needed",
+            Self::Denied => "denied",
             Self::Unavailable => "unavailable",
             Self::Bug => "bug",
         })

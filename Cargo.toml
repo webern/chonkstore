@@ -15,6 +15,7 @@ repository = "https://github.com/webern/chonkstore"
 
 [workspace.dependencies]
 anyhow = { version = "1", default-features = false, features = ["std"] }
+chonkstore-storage = { path = "crates/chonkstore-storage", version = "0.0.0", default-features = false }
 clap = { version = "4", default-features = false, features = [
     "color",
     "derive",
