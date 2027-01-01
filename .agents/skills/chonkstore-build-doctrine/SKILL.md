@@ -91,11 +91,11 @@ date; `.github/renovate.json5` has the settings, with a comment on each. What I 
 - A release is not taken on the day it is published. Every update waits a week, and the actions
   two, since they run with the permissions of a release.
 - A fix for a known vulnerability does not wait. It comes alone and at once.
-- The repository keeps itself up to date with nobody watching. An update merges itself when CI
-  passes, a major version and the toolchain too. One that fails CI is assigned to me, and that is
-  how I hear about it.
-- The exception is whatever CI cannot judge, which today is a major version of an action that only
-  the release workflow uses. That one waits for me.
+- The repository keeps itself up to date with nobody watching. A minor or patch update merges
+  itself when CI passes, the toolchain included.
+- A major version waits for me, because it says it may break something and CI cannot see
+  everything. It is assigned to me when it opens, and so is any update that fails CI. That is how I
+  hear about them.
 
 The wait is there because a commit SHA or a `Cargo.lock` only stops a release from changing after
 it is named. Neither helps against a release that was malicious from the start. Time does, because

@@ -24,8 +24,8 @@
     minimumReleaseAgePackageManager: "7 days",
   },
 
-  // Every update merges itself when CI passes, major versions too, so that the repository keeps
-  // itself up to date with nobody watching. The one exception is in the rules below. Renovate
+  // A minor or patch update merges itself when CI passes, so that the repository keeps itself up
+  // to date with nobody watching. A major version waits for a person: see the last rule. Renovate
   // does the merge, on a later run, once every check has passed. GitHub's own auto-merge is not
   // used: without a required check on main it can merge too soon.
   automerge: true,
@@ -45,8 +45,8 @@
     enabled: true,
   },
 
-  // Who hears about an update that cannot merge itself. Renovate assigns a pull request only when
-  // its checks fail, or when it is one that waits for a person.
+  // Who hears about an update that cannot merge itself. Renovate assigns a pull request when it
+  // is one that waits for a person, or when its checks fail.
   assignees: ["webern"],
 
   customManagers: [
@@ -93,19 +93,6 @@
       groupName: "github actions",
       minimumReleaseAge: "14 days",
     },
-    {
-      // The exception: a major version of an action that only the release workflow uses. CI does
-      // not run that workflow, so a green pull request says nothing, and a person decides.
-      matchManagers: ["github-actions"],
-      matchUpdateTypes: ["major"],
-      matchPackageNames: [
-        "actions/download-artifact",
-        "actions/upload-artifact",
-        "rust-lang/crates-io-auth-action",
-      ],
-      groupName: "github actions of the release",
-      automerge: false,
-    },
 
     // The tools the Makefile installs, which `make ci` runs.
     {
@@ -119,6 +106,13 @@
       matchDepNames: ["rust"],
       matchManagers: ["rust-toolchain", "custom.regex"],
       groupName: "rust toolchain",
+    },
+
+    // A major version says it may break something, and CI cannot see everything: it does not run
+    // the release workflow, for one. So a person reads it and merges it.
+    {
+      matchUpdateTypes: ["major"],
+      automerge: false,
     },
   ],
 }
