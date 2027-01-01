@@ -51,10 +51,10 @@
 #![cfg_attr(test, expect(clippy::disallowed_macros, reason = "tests assert"))]
 
 mod cli;
-#[cfg(test)]
-mod determinism;
 mod error;
 mod model;
+#[cfg(test)]
+mod tests;
 mod tree;
 
 pub use cli::{Args, LogLevel};
