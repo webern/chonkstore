@@ -82,4 +82,4 @@ pub use self::provider::{Listed, Operation, Page, PageToken, Provider, Uploaded}
 pub use self::token::{Token, TokenSource};
 #[cfg(feature = "https")]
 pub use self::transport::Https;
-pub use self::transport::{Action, Curl, Header, Request, Transport};
+pub use self::transport::{Action, Answer, Curl, Header, Request, Transport};

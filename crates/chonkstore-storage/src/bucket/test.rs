@@ -17,7 +17,7 @@ use crate::google::GoogleCloudStorage;
 use crate::name::ObjectName;
 use crate::provider::{Listed, Operation, Page, Provider, Uploaded};
 use crate::token::{Token, TokenSource};
-use crate::transport::{Action, Header, Request, Transport};
+use crate::transport::{Action, Answer, Header, Request, Transport};
 
 /// Gives `token-1`, `token-2` and so on, one more each time it is asked, and fails once it has
 /// given `last`, when there is one.
@@ -48,7 +48,7 @@ struct Fake<F> {
 }
 
 impl<F: Fn(&str, &str) -> (u16, String)> Transport for Fake<F> {
-    fn send(&self, requests: &[Request]) -> error::Result<Vec<error::Result<u16>>> {
+    fn send(&self, requests: &[Request]) -> error::Result<Vec<error::Result<Answer>>> {
         self.sent.borrow_mut().push(requests.to_vec());
         requests
             .iter()
@@ -61,7 +61,7 @@ impl<F: Fn(&str, &str) -> (u16, String)> Transport for Fake<F> {
                     fs::write(into, body)
                         .map_err(|error| Error::new(ErrorKind::Failed, error.to_string()))?;
                 }
-                Ok(Ok(status))
+                Ok(Ok(Answer::new(status)))
             })
             .collect()
     }
@@ -489,8 +489,8 @@ fn a_root_holds_everything() -> Result<()> {
 struct Short;
 
 impl Transport for Short {
-    fn send(&self, _: &[Request]) -> error::Result<Vec<error::Result<u16>>> {
-        Ok(vec![Ok(200)])
+    fn send(&self, _: &[Request]) -> error::Result<Vec<error::Result<Answer>>> {
+        Ok(vec![Ok(Answer::new(200))])
     }
 }
 
@@ -635,8 +635,8 @@ impl Provider for Keyed {
         }
     }
 
-    fn unauthorized(&self, status: u16) -> bool {
-        status == 419
+    fn unauthorized(&self, answer: &Answer) -> bool {
+        answer.status == 419
     }
 
     fn renew(&self) -> error::Result<()> {
@@ -644,23 +644,23 @@ impl Provider for Keyed {
         Ok(())
     }
 
-    fn exists(&self, status: u16) -> error::Result<bool> {
-        Ok(status == 204)
+    fn exists(&self, answer: &Answer) -> error::Result<bool> {
+        Ok(answer.status == 204)
     }
 
-    fn downloaded(&self, _: u16) -> error::Result<()> {
+    fn downloaded(&self, _: &Answer) -> error::Result<()> {
         Ok(())
     }
 
-    fn uploaded(&self, status: u16) -> error::Result<Uploaded> {
-        match status {
+    fn uploaded(&self, answer: &Answer) -> error::Result<Uploaded> {
+        match answer.status {
             201 => Ok(Uploaded::Created),
             409 => Ok(Uploaded::AlreadyPresent),
             status => Err(Error::new(ErrorKind::Failed, format!("HTTP {status}"))),
         }
     }
 
-    fn listed(&self, _: u16) -> error::Result<()> {
+    fn listed(&self, _: &Answer) -> error::Result<()> {
         Ok(())
     }
 
@@ -683,7 +683,7 @@ struct KeyedService {
 }
 
 impl Transport for KeyedService {
-    fn send(&self, requests: &[Request]) -> error::Result<Vec<error::Result<u16>>> {
+    fn send(&self, requests: &[Request]) -> error::Result<Vec<error::Result<Answer>>> {
         Ok(requests
             .iter()
             .map(|request| {
@@ -692,11 +692,12 @@ impl Transport for KeyedService {
                 self.urls.borrow_mut().push(request.url.clone());
                 let sum = header(request, "x-sum").map(ToOwned::to_owned);
                 self.sums.borrow_mut().push(sum);
-                Ok(match (key, request.url.ends_with("/present")) {
+                let status = match (key, request.url.ends_with("/present")) {
                     ("key-0", _) => 419,
                     (_, true) => 409,
                     (_, false) => 201,
-                })
+                };
+                Ok(Answer::new(status))
             })
             .collect())
     }

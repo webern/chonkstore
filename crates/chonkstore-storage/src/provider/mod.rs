@@ -3,7 +3,7 @@
 //! A bucket knows what its caller wants done, an [`Operation`], and a
 //! [`Transport`](crate::Transport) knows how to send an HTTP [`Request`]. A [`Provider`] stands
 //! between them. It writes the request that asks its service for each operation, proves who is
-//! asking in the way the service wants, and says what the status of each answer means.
+//! asking in the way the service wants, and says what each answer means.
 //!
 //! [`GoogleCloudStorage`](crate::GoogleCloudStorage) is the provider of this crate. Another
 //! service is added by implementing [`Provider`] for it, in this crate or in another, with a
@@ -14,14 +14,18 @@ use std::path::PathBuf;
 use crate::address::{BucketLocation, Scheme};
 use crate::check::{Digest, UploadCheck};
 use crate::error::Result;
-use crate::transport::Request;
+use crate::transport::{Answer, Request};
 
 /// One thing a [`Bucket`](crate::Bucket) asks of a storage service, for which a [`Provider`]
 /// writes the request.
 ///
 /// A name here is the whole name of the object in the bucket. When the bucket works under a root,
 /// the root is in the name already.
+///
+/// More operations may be added, so a `match` on one needs an arm for the rest. A provider that
+/// meets an operation it does not know gives an error in place of its requests.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Operation {
     /// Ask whether the bucket has an object. [`Provider::exists`] reads the answer.
     Exists {
@@ -49,7 +53,7 @@ pub enum Operation {
         check: Option<Digest>,
     },
     /// Write one page of the names that start with a prefix into a file, in whatever form the
-    /// service lists them. [`Provider::listed`] reads the status of the answer, and
+    /// service lists them. [`Provider::listed`] reads the answer, and
     /// [`Provider::page`] reads the file.
     List {
         /// The start of the whole names to list.
@@ -123,10 +127,10 @@ pub struct Listed {
 /// of operations:
 ///
 /// 1. It asks [`Provider::requests`] for the requests, and has its transport send them.
-/// 2. It asks [`Provider::unauthorized`] about each status. If the provider says the service did
+/// 2. It asks [`Provider::unauthorized`] about each answer. If the provider says the service did
 ///    not accept who was asking, the bucket calls [`Provider::renew`] and then does step 1 once
 ///    more for those operations alone.
-/// 3. It gives each status that is left to the method that reads the answer to that operation,
+/// 3. It gives each answer that is left to the method that reads the answer to that operation,
 ///    such as [`Provider::uploaded`].
 ///
 /// So how a request proves who is asking, and how that proof is renewed, belong to the provider.
@@ -178,12 +182,12 @@ pub trait Provider {
     /// says [`UploadCheck::Unverified`].
     fn upload_check(&self) -> UploadCheck;
 
-    /// Whether `status` means that the service did not accept the proof of who was asking, and
+    /// Whether `answer` means that the service did not accept the proof of who was asking, and
     /// may accept a new one. An expired token is answered this way.
     ///
-    /// A provider whose proof cannot be renewed always says `false`, and reads such a status as a
+    /// A provider whose proof cannot be renewed always says `false`, and reads such an answer as a
     /// failure in the methods below.
-    fn unauthorized(&self, status: u16) -> bool;
+    fn unauthorized(&self, answer: &Answer) -> bool;
 
     /// Drops the proof that the service did not accept and gets a new one, so that the next
     /// [`Provider::requests`] carry the new one.
@@ -193,37 +197,37 @@ pub trait Provider {
     /// When a new proof cannot be had. The bucket gives up the whole batch with this error.
     fn renew(&self) -> Result<()>;
 
-    /// Reads the status that answered an [`Operation::Exists`]: whether the bucket has the object.
+    /// Reads what answered an [`Operation::Exists`]: whether the bucket has the object.
     ///
     /// # Errors
     ///
-    /// When the status does not say either way.
-    fn exists(&self, status: u16) -> Result<bool>;
+    /// When the answer does not say either way.
+    fn exists(&self, answer: &Answer) -> Result<bool>;
 
-    /// Reads the status that answered an [`Operation::Download`]. `Ok` means the file holds the
+    /// Reads what answered an [`Operation::Download`]. `Ok` means the file holds the
     /// bytes of the object.
     ///
     /// # Errors
     ///
     /// When the object was not sent. The kind is
     /// [`ErrorKind::NotFound`](crate::ErrorKind::NotFound) when the bucket does not have it.
-    fn downloaded(&self, status: u16) -> Result<()>;
+    fn downloaded(&self, answer: &Answer) -> Result<()>;
 
-    /// Reads the status that answered an [`Operation::Upload`]: whether the bytes were stored, or
+    /// Reads what answered an [`Operation::Upload`]: whether the bytes were stored, or
     /// an object of that name was there already.
     ///
     /// # Errors
     ///
     /// When neither is so, as when the service refused the bytes for their checksum.
-    fn uploaded(&self, status: u16) -> Result<Uploaded>;
+    fn uploaded(&self, answer: &Answer) -> Result<Uploaded>;
 
-    /// Reads the status that answered an [`Operation::List`]. `Ok` means the file holds a page
+    /// Reads what answered an [`Operation::List`]. `Ok` means the file holds a page
     /// for [`Provider::page`] to read.
     ///
     /// # Errors
     ///
     /// When the service did not send a page.
-    fn listed(&self, status: u16) -> Result<()>;
+    fn listed(&self, answer: &Answer) -> Result<()>;
 
     /// Reads a page of a listing from `body`, the text the service answered an
     /// [`Operation::List`] with. The names in the page are whole names.
@@ -256,28 +260,28 @@ impl<P: Provider + ?Sized> Provider for Box<P> {
         (**self).upload_check()
     }
 
-    fn unauthorized(&self, status: u16) -> bool {
-        (**self).unauthorized(status)
+    fn unauthorized(&self, answer: &Answer) -> bool {
+        (**self).unauthorized(answer)
     }
 
     fn renew(&self) -> Result<()> {
         (**self).renew()
     }
 
-    fn exists(&self, status: u16) -> Result<bool> {
-        (**self).exists(status)
+    fn exists(&self, answer: &Answer) -> Result<bool> {
+        (**self).exists(answer)
     }
 
-    fn downloaded(&self, status: u16) -> Result<()> {
-        (**self).downloaded(status)
+    fn downloaded(&self, answer: &Answer) -> Result<()> {
+        (**self).downloaded(answer)
     }
 
-    fn uploaded(&self, status: u16) -> Result<Uploaded> {
-        (**self).uploaded(status)
+    fn uploaded(&self, answer: &Answer) -> Result<Uploaded> {
+        (**self).uploaded(answer)
     }
 
-    fn listed(&self, status: u16) -> Result<()> {
-        (**self).listed(status)
+    fn listed(&self, answer: &Answer) -> Result<()> {
+        (**self).listed(answer)
     }
 
     fn page(&self, body: &str) -> Result<Page> {

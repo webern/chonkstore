@@ -10,7 +10,7 @@ use std::thread;
 
 use anyhow::{Context, anyhow};
 
-use super::{Action, Request, Transport};
+use super::{Action, Answer, Request, Transport};
 use crate::error::{Error, ErrorKind, Result, Traced, error};
 
 /// What `--write-out` prints after each request: a tag, the place of the request in the batch,
@@ -46,19 +46,19 @@ const EVERY_REQUEST: &str = "connect-timeout = 30\nspeed-limit = 1000\nspeed-tim
 pub struct Curl;
 
 impl Transport for Curl {
-    fn send(&self, requests: &[Request]) -> Result<Vec<Result<u16>>> {
+    fn send(&self, requests: &[Request]) -> Result<Vec<Result<Answer>>> {
         let stdout = run(&config(requests))
             .map_err(|e| error!(Failed, source = e, "curl did not send the requests"))?;
         Ok(parse_answers(&stdout, requests.len())
             .into_iter()
-            .map(Answer::judge)
+            .map(Reported::judge)
             .collect())
     }
 }
 
 /// How one request ended, as `--write-out` reported it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Answer {
+struct Reported {
     /// The HTTP status, or 0 when no response came.
     status: u16,
     /// The exit code curl has for this request alone, 0 when the request itself worked, whatever
@@ -68,7 +68,7 @@ struct Answer {
     message: String,
 }
 
-impl Answer {
+impl Reported {
     /// Reads one line that `--write-out` printed, and gives the place of its request in the batch
     /// with the answer. `None` for a line that is not one of those, such as a warning from curl.
     fn parse(line: &str) -> Option<(usize, Self)> {
@@ -92,12 +92,12 @@ impl Answer {
 
     /// The status of `answer`, or why there is none: curl said nothing about the request, or
     /// failed to carry it out.
-    fn judge(answer: Option<Self>) -> Result<u16> {
+    fn judge(answer: Option<Self>) -> Result<Answer> {
         let Some(answer) = answer else {
             return Err(error!(Failed, "curl reported nothing for this transfer"));
         };
         if answer.exit == 0 {
-            return Ok(answer.status);
+            return Ok(Answer::new(answer.status));
         }
         let after = match answer.status {
             0 => String::new(),
@@ -211,9 +211,9 @@ fn block(place: usize, request: &Request) -> String {
 
 /// Reads the line `--write-out` printed for each of `count` requests. A request with no line
 /// gets `None`.
-fn parse_answers(stdout: &str, count: usize) -> Vec<Option<Answer>> {
+fn parse_answers(stdout: &str, count: usize) -> Vec<Option<Reported>> {
     let mut answers = vec![None; count];
-    for (place, answer) in stdout.lines().filter_map(Answer::parse) {
+    for (place, answer) in stdout.lines().filter_map(Reported::parse) {
         if let Some(slot) = answers.get_mut(place) {
             *slot = Some(answer);
         }
@@ -243,9 +243,9 @@ fn quote(value: &str) -> String {
 mod test {
     use std::path::PathBuf;
 
-    use super::{Answer, config, parse_answers};
+    use super::{Reported, config, parse_answers};
     use crate::error::ErrorKind;
-    use crate::transport::{Action, Header, Request};
+    use crate::transport::{Action, Answer, Header, Request};
 
     fn request(url: &str, headers: &[(&'static str, &str)], action: Action) -> Request {
         Request {
@@ -349,8 +349,8 @@ globoff
         );
     }
 
-    fn answer(status: u16, exit: u32, message: &str) -> Answer {
-        Answer {
+    fn answer(status: u16, exit: u32, message: &str) -> Reported {
+        Reported {
             status,
             exit,
             message: message.to_owned(),
@@ -361,11 +361,11 @@ globoff
     /// whether the network was why.
     #[test]
     fn what_answers_mean() {
-        let judged = |answer: Option<Answer>| {
-            Answer::judge(answer).map_err(|error| (error.kind(), error.to_string()))
+        let judged = |answer: Option<Reported>| {
+            Reported::judge(answer).map_err(|error| (error.kind(), error.to_string()))
         };
-        assert_eq!(judged(Some(answer(412, 0, ""))), Ok(412));
-        assert_eq!(judged(Some(answer(500, 0, ""))), Ok(500));
+        assert_eq!(judged(Some(answer(412, 0, ""))), Ok(Answer::new(412)));
+        assert_eq!(judged(Some(answer(500, 0, ""))), Ok(Answer::new(500)));
         assert_eq!(
             judged(None),
             Err((

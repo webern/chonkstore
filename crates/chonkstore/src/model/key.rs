@@ -17,8 +17,11 @@ use std::fmt;
 
 use super::hash::Sha256Hash;
 
-/// The two kinds of thing the store holds.
+/// The kinds of thing the store holds, of which there are two.
+///
+/// More kinds may be added, so a `match` on one needs an arm for the rest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub enum Kind {
     /// A file's bytes.
     Object,

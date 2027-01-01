@@ -13,7 +13,7 @@ use crate::error::{Error, ErrorKind, Result, error};
 use crate::name::ObjectName;
 use crate::objects::Objects;
 use crate::provider::{Listed, Operation, Page, PageToken, Provider, Uploaded};
-use crate::transport::Transport;
+use crate::transport::{Answer, Transport};
 
 /// How many requests of a batch are sent at a time. The provider authorizes the requests of one
 /// run together, so with a provider that uses an access token they all carry the token the run
@@ -137,7 +137,7 @@ impl<P: Provider, X: Transport> Bucket<P, X> {
         Ok(self
             .exchange(&operations)?
             .into_iter()
-            .map(|answer| self.provider.exists(answer?))
+            .map(|answer| self.provider.exists(&answer?))
             .collect())
     }
 
@@ -171,7 +171,7 @@ impl<P: Provider, X: Transport> Bucket<P, X> {
             .zip(answers)
             .map(|(request, answer)| {
                 answer
-                    .and_then(|status| self.provider.downloaded(status))
+                    .and_then(|answer| self.provider.downloaded(&answer))
                     .inspect_err(|_| remove(request))
             })
             .collect())
@@ -209,7 +209,7 @@ impl<P: Provider, X: Transport> Bucket<P, X> {
                 let answer = answers
                     .next()
                     .ok_or_else(|| error!(Failed, "the upload was not answered"))?;
-                self.provider.uploaded(answer?)
+                self.provider.uploaded(&answer?)
             })
             .collect())
     }
@@ -247,16 +247,16 @@ impl<P: Provider, X: Transport> Bucket<P, X> {
         })
     }
 
-    /// The page that `file` holds, which the bucket sent for `request` when `answer` is a status
-    /// the provider takes as success. The inner `Err` is a request the bucket did not answer with
+    /// The page that `file` holds, which the bucket sent for `request` when `answer` is one the
+    /// provider takes as success. The inner `Err` is a request the bucket did not answer with
     /// a page, and the outer `Err` is a page that could not be read.
     fn read_page(
         &self,
         request: &PageRequest,
         file: &Path,
-        answer: Result<u16>,
+        answer: Result<Answer>,
     ) -> Result<Result<Page>> {
-        if let Err(error) = answer.and_then(|status| self.provider.listed(status)) {
+        if let Err(error) = answer.and_then(|answer| self.provider.listed(&answer)) {
             return Ok(Err(error));
         }
         let unread = || {
@@ -297,11 +297,11 @@ impl<P: Provider, X: Transport> Bucket<P, X> {
         }
     }
 
-    /// The status that answered each of `operations`, in order, sent in runs of [`RUN`].
+    /// What answered each of `operations`, in order, sent in runs of [`RUN`].
     ///
     /// A sign-in that cannot be had, or a transport that cannot send, stops everything: the runs
     /// after it are never sent.
-    fn exchange(&self, operations: &[Operation]) -> Result<Vec<Result<u16>>> {
+    fn exchange(&self, operations: &[Operation]) -> Result<Vec<Result<Answer>>> {
         let mut all = Vec::with_capacity(operations.len());
         for run in operations.chunks(RUN) {
             all.extend(self.run(run)?);
@@ -309,13 +309,13 @@ impl<P: Provider, X: Transport> Bucket<P, X> {
         Ok(all)
     }
 
-    /// The status that answered each operation of one run.
+    /// What answered each operation of one run.
     ///
     /// An operation whose answer the provider calls unauthorized is sent again once, in a run of
     /// its own, after the provider has renewed its sign-in. One that is unauthorized even then
-    /// gets an error of the kind [`ErrorKind::SignInNeeded`] in place of its status.
-    fn run(&self, operations: &[Operation]) -> Result<Vec<Result<u16>>> {
-        let unauthorized = |answer: &Result<u16>| matches!(answer, Ok(status) if self.provider.unauthorized(*status));
+    /// gets an error of the kind [`ErrorKind::SignInNeeded`] in place of its answer.
+    fn run(&self, operations: &[Operation]) -> Result<Vec<Result<Answer>>> {
+        let unauthorized = |answer: &Result<Answer>| matches!(answer, Ok(answer) if self.provider.unauthorized(answer));
         let mut answers = self.once(operations)?;
         let refused: Vec<usize> = answers
             .iter()
@@ -349,7 +349,7 @@ impl<P: Provider, X: Transport> Bucket<P, X> {
 
     /// Has the provider write the requests for `operations` and the transport send them, and
     /// gives exactly one answer for each, whatever the transport gave.
-    fn once(&self, operations: &[Operation]) -> Result<Vec<Result<u16>>> {
+    fn once(&self, operations: &[Operation]) -> Result<Vec<Result<Answer>>> {
         let requests = self.provider.requests(&self.place, operations)?;
         if requests.len() != operations.len() {
             return Err(error!(

@@ -21,7 +21,7 @@ use crate::check::{Algorithm, Digest, UploadCheck};
 use crate::error::{Error, ErrorKind, Result, error};
 use crate::provider::{Operation, Page, Provider, Uploaded};
 use crate::token::{TokenSource, Tokens};
-use crate::transport::{Action, Header, Request};
+use crate::transport::{Action, Answer, Header, Request};
 
 /// Google Cloud Storage, reached with access tokens from `T`. Its addresses are
 /// `gs://<bucket>`, where the bucket is a [`BucketName`].
@@ -70,39 +70,39 @@ impl<T: TokenSource> Provider for GoogleCloudStorage<T> {
         UploadCheck::Computed(Algorithm::CRC32C)
     }
 
-    fn unauthorized(&self, status: u16) -> bool {
-        status == 401
+    fn unauthorized(&self, answer: &Answer) -> bool {
+        answer.status == 401
     }
 
     fn renew(&self) -> Result<()> {
         self.tokens.renewed().map(drop)
     }
 
-    fn exists(&self, status: u16) -> Result<bool> {
-        match status {
+    fn exists(&self, answer: &Answer) -> Result<bool> {
+        match answer.status {
             200 => Ok(true),
             404 => Ok(false),
             status => Err(failure(status)),
         }
     }
 
-    fn downloaded(&self, status: u16) -> Result<()> {
-        match status {
+    fn downloaded(&self, answer: &Answer) -> Result<()> {
+        match answer.status {
             200 => Ok(()),
             status => Err(failure(status)),
         }
     }
 
-    fn uploaded(&self, status: u16) -> Result<Uploaded> {
-        match status {
+    fn uploaded(&self, answer: &Answer) -> Result<Uploaded> {
+        match answer.status {
             200 => Ok(Uploaded::Created),
             412 => Ok(Uploaded::AlreadyPresent),
             status => Err(failure(status)),
         }
     }
 
-    fn listed(&self, status: u16) -> Result<()> {
-        self.downloaded(status)
+    fn listed(&self, answer: &Answer) -> Result<()> {
+        self.downloaded(answer)
     }
 
     fn page(&self, body: &str) -> Result<Page> {

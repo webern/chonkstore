@@ -40,7 +40,11 @@ pub struct Header {
 }
 
 /// The method of a [`Request`], and where its body comes from or goes to.
+///
+/// More actions may be added, so a `match` on one needs an arm for the rest. A transport that
+/// meets an action it does not know answers that request with an error.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Action {
     /// `HEAD`. The answer does not have a body.
     Head,
@@ -57,6 +61,32 @@ pub enum Action {
     },
 }
 
+/// How a [`Request`] was answered: the HTTP status, whatever it is.
+///
+/// More of the answer may be added, such as its headers. So a transport makes one with
+/// [`Answer::new`], and a pattern that takes one apart ends with `..`.
+///
+/// ```
+/// use chonkstore_storage::Answer;
+///
+/// let answer = Answer::new(404);
+/// assert_eq!(answer.status, 404);
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Answer {
+    /// The HTTP status, such as 200 or 404.
+    pub status: u16,
+}
+
+impl Answer {
+    /// An answer with the HTTP status `status`.
+    #[must_use]
+    pub fn new(status: u16) -> Self {
+        Self { status }
+    }
+}
+
 /// Sends HTTP requests, as [`Curl`] does with the `curl` program.
 ///
 /// A [`Provider`](crate::Provider) decides what to ask and what an answer means. A transport only
@@ -65,7 +95,7 @@ pub trait Transport {
     /// Sends every request, in any order or all at once, and gives one answer per request, in
     /// the order of `requests`.
     ///
-    /// An answer is the HTTP status when one came, whatever it is: a 404 or a 500 is `Ok`. It
+    /// An answer is an [`Answer`] when a status came, whatever it is: a 404 or a 500 is `Ok`. It
     /// is an error when no status came, of the kind
     /// [`ErrorKind::Unavailable`](crate::ErrorKind::Unavailable) when the network is why.
     ///
@@ -77,12 +107,12 @@ pub trait Transport {
     /// # Errors
     ///
     /// When the batch could not be sent, as when the program that sends cannot be run.
-    fn send(&self, requests: &[Request]) -> Result<Vec<Result<u16>>>;
+    fn send(&self, requests: &[Request]) -> Result<Vec<Result<Answer>>>;
 }
 
 /// A boxed transport is one too, so that a caller can choose its transport when it runs.
 impl<X: Transport + ?Sized> Transport for Box<X> {
-    fn send(&self, requests: &[Request]) -> Result<Vec<Result<u16>>> {
+    fn send(&self, requests: &[Request]) -> Result<Vec<Result<Answer>>> {
         (**self).send(requests)
     }
 }
