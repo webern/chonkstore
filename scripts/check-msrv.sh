@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Checks that the workspace builds on the Rust release that rust-version in
 # Cargo.toml names, so the oldest Rust the crates say they support is one they
-# build on. rustup installs that release, minimal profile, if this machine
+# build on: with every feature, and the chonkstore library alone, without the
+# feature that builds its command. rustup installs that release, minimal profile, if this machine
 # lacks it. Run by `make check-msrv` and by the msrv job in CI.
 
 set -euo pipefail
@@ -18,3 +19,4 @@ fi
 
 echo "checking on Rust $version"
 cargo "+$version" check --locked --workspace --all-features --all-targets
+cargo "+$version" check --locked --package chonkstore --no-default-features --all-targets

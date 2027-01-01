@@ -45,7 +45,7 @@ TYPOS_STAMP := $(TOOL_STAMPS)/typos-cli@$(TYPOS_VERSION)
         build build-release \
         test test-fast test-slow \
         check check-ast-grep check-clippy check-deny check-deslag check-doc check-fmt \
-        check-machete check-msrv check-publish check-toml check-typos \
+        check-library check-machete check-msrv check-publish check-toml check-typos \
         clean clean-build clean-tools \
         ci \
         fetch-tools \
@@ -58,14 +58,15 @@ help:
 	@echo "test           run every test: fast, then slow. CRATE=<name> runs one crate's"
 	@echo "test-fast      run the tests to use after every edit, doctests included"
 	@echo "test-slow      run the tests marked #[ignore], which are the slow ones"
-	@echo "check          run every check that gates CI: fmt, toml, clippy, ast-grep, deny,"
-	@echo "               machete, doc, typos, deslag"
+	@echo "check          run every check that gates CI: fmt, toml, clippy, library, ast-grep,"
+	@echo "               deny, machete, doc, typos, deslag"
 	@echo "check-ast-grep run the custom lints in lints/, and their test cases"
 	@echo "check-clippy   clippy with warnings denied, tests included"
 	@echo "check-deny     check dependencies for advisories, licenses and sources; needs the network"
 	@echo "check-deslag   lint the prose .agents/deslag.toml selects"
 	@echo "check-doc      build the docs with warnings denied"
 	@echo "check-fmt      rustfmt in check mode"
+	@echo "check-library  clippy on the chonkstore library and its tests without the cli feature"
 	@echo "check-machete  check that every crate uses each dependency it names"
 	@echo "check-msrv     cargo check on the rust-version in Cargo.toml; installs that toolchain,"
 	@echo "               so not part of check"
@@ -111,8 +112,8 @@ test-slow: preflight
 # ---------------------------------------------------------------------------
 # check
 
-check: check-fmt check-toml check-clippy check-ast-grep check-deny check-machete check-doc \
-       check-typos check-deslag
+check: check-fmt check-toml check-clippy check-library check-ast-grep check-deny check-machete \
+       check-doc check-typos check-deslag
 
 # The custom lints: sgconfig.yml names the rules, and each rule has test
 # cases that show what it catches and what it lets through.
@@ -135,6 +136,13 @@ check-doc: preflight
 
 check-fmt: preflight
 	cargo fmt -- --check
+
+# The chonkstore crate as a program gets it with `default-features = false`:
+# the library, without the command or the crates only the command uses. Every
+# other target builds with all features, so only this one fails when the
+# library or one of its tests comes to need the `cli` feature.
+check-library: preflight
+	cargo clippy $(CARGO_FLAGS) --package chonkstore --no-default-features --all-targets -- -D warnings
 
 check-machete: $(CARGO_MACHETE_STAMP)
 	$(CARGO_MACHETE)

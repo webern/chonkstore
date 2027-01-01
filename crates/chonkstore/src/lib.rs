@@ -44,6 +44,11 @@
 //! [`fetch`], [`publish`], [`drop_fetched`], [`check`] and [`backup`]. One that moves many files
 //! tells the caller how far it has got with a [`Progress`].
 //!
+//! # Features
+//!
+//! - `cli`, on by default: the `chonkstore` command. A program that uses the library alone says
+//!   `default-features = false`, and does not compile the command or the crates only it uses.
+//!
 //! # Examples
 //!
 //! Publishing a new chonk to a store in a directory, from a repository in a temp directory. A
