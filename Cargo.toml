@@ -6,7 +6,7 @@ resolver = "3"
 [workspace.package]
 # Every crate of the workspace carries this version and is released together.
 # The release workflow writes it, with scripts/set-version.sh.
-version = "0.0.0"
+version = "0.0.1"
 edition = "2024"
 # The oldest Rust the crates support.
 rust-version = "1.89"
@@ -15,7 +15,7 @@ repository = "https://github.com/webern/chonkstore"
 
 [workspace.dependencies]
 anyhow = { version = "1", default-features = false, features = ["std"] }
-chonkstore-storage = { path = "crates/chonkstore-storage", version = "0.0.0", default-features = false }
+chonkstore-storage = { path = "crates/chonkstore-storage", version = "0.0.1", default-features = false }
 clap = { version = "4", default-features = false, features = [
     "color",
     "derive",
