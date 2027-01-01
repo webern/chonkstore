@@ -6,6 +6,7 @@ description: >
 argument-hint: "<prompt>"
 disable-model-invocation: false
 user-invocable: true
+llm-edit: false
 ---
 # /chonkstore-build-doctrine
 
@@ -106,11 +107,9 @@ crates.io, but it only runs when something is pushed. The Dependabot alerts of t
 between pushes, and Renovate opens its security fixes from them, so they stay on. Dependabot itself
 does not open pull requests here.
 
-A new tool in the Makefile needs the `# renovate:` comment above its version, or nothing updates it.
-
 ## CI Doctrine
 
-Workflows name each action by commit SHA with the version in a trailing comment, as `# v1.2.3` and
-nothing more, so that Renovate can move the two together. Every job has the least `permissions` it needs, declared on it or on the workflow. A
+Workflows name each action by commit SHA. Automatic jobs should keep dependencies up-to-date,
+including the tools we use. Every job has the least `permissions` it needs, declared on it or on the workflow. A
 release is a read-only verify job, then a build job per target, then one privileged publish job that
 runs only after the others pass; the `/chonkstore-release` skill has the procedure.
