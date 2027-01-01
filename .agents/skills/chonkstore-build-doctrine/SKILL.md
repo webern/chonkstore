@@ -83,30 +83,6 @@ ones stay out of help.
 
 Target definitions in the file follow the order of help, with `set` targets first.
 
-## Updates
-
-Renovate keeps the crates, the actions, the tools the Makefile installs and the toolchain up to
-date; `.github/renovate.json5` has the settings, with a comment on each. What I want from it:
-
-- Few pull requests. The crates come in one, the actions in one, the tools in one.
-- A release is not taken on the day it is published. Every update waits a week, and the actions
-  two, since they run with the permissions of a release.
-- A fix for a known vulnerability does not wait. It comes alone and at once.
-- The repository keeps itself up to date with nobody watching. A minor or patch update merges
-  itself when CI passes, the toolchain included.
-- A major version waits for me, because it says it may break something and CI cannot see
-  everything. It is assigned to me when it opens, and so is any update that fails CI. That is how I
-  hear about them.
-
-The wait is there because a commit SHA or a `Cargo.lock` only stops a release from changing after
-it is named. Neither helps against a release that was malicious from the start. Time does, because
-such a release is usually found and pulled within days.
-
-`make check-deny` refuses a crate with an advisory, a yanked crate, and a crate from anywhere but
-crates.io, but it only runs when something is pushed. The Dependabot alerts of the repository watch
-between pushes, and Renovate opens its security fixes from them, so they stay on. Dependabot itself
-does not open pull requests here.
-
 ## CI Doctrine
 
 Workflows name each action by commit SHA. Automatic jobs should keep dependencies up-to-date,
