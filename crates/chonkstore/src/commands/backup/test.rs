@@ -14,7 +14,7 @@ use crate::model::{Day, Key, Kind, Prefix, Sha256Hash};
 use crate::repo::git;
 use crate::store::{Checked, Download, LocalStore, Store, Stored, TransferError, Upload, Uploaded};
 use crate::survey::Workspace;
-use crate::testing::{Fixture, chain, commit_all, run_git};
+use crate::tests::fixture::{Fixture, chain, commit_all, run_git};
 
 const V1: [(&str, &[u8]); 3] = [
     ("work/meta.json", b"{}"),

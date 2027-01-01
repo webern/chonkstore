@@ -278,7 +278,7 @@ mod test {
     use super::{DropReport, drop_fetched};
     use crate::commands::{fetch, publish, status};
     use crate::model::{ChonkName, CutPoint};
-    use crate::testing::{Fixture, chain, commit_all, run_git};
+    use crate::tests::fixture::{Fixture, chain, commit_all, run_git};
     use crate::tree::LocalIndex;
 
     const FILES: [(&str, &[u8]); 4] = [

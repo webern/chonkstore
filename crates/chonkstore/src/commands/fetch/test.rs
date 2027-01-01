@@ -11,7 +11,7 @@ use crate::ErrorKind;
 use crate::model::{ChonkName, ChonkPath, CutPoint, Key, Prefix};
 use crate::store::{Checked, Download, LocalStore, Store, Stored, TransferError, Upload, Uploaded};
 use crate::survey::Workspace;
-use crate::testing::{Fixture, commit_all, run_git};
+use crate::tests::fixture::{Fixture, commit_all, run_git};
 use crate::tree::{LocalIndex, STATE_DIR, TEMP_SUFFIX};
 
 const V1: [(&str, &[u8]); 5] = [

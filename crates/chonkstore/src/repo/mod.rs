@@ -224,7 +224,7 @@ mod test {
     use super::LockFiles;
     use crate::ErrorKind;
     use crate::model::{ChonkName, CutPoint, Locations, LockFile, LockLine};
-    use crate::testing::{commit_all, run_git as run};
+    use crate::tests::fixture::{commit_all, run_git as run};
 
     const A: &str = "05bcc6e16dacdf5df4d1187ca127c5d51476a8f295e73eee5e0ad208bd66df11";
 

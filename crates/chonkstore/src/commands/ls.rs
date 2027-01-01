@@ -308,7 +308,7 @@ mod test {
         ChonkName, ChonkPath, CutPoint, Locations, LockFile, LockLine, Part, Query,
     };
     use crate::store::Store;
-    use crate::testing::Fixture;
+    use crate::tests::fixture::Fixture;
 
     const A: &str = "05bcc6e16dacdf5df4d1187ca127c5d51476a8f295e73eee5e0ad208bd66df11";
 

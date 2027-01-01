@@ -314,7 +314,7 @@ mod test {
     use crate::model::{CutPoint, Key, Kind, Sha256Hash};
     use crate::store::{LocalStore, Store};
     use crate::survey::Workspace;
-    use crate::testing::Fixture;
+    use crate::tests::fixture::Fixture;
 
     const FILES: [(&str, &[u8]); 3] = [
         ("work/meta.json", b"{}"),
